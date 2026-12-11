@@ -1,0 +1,9 @@
+collection-widget
+
+This project is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It is derived from date-widget (https://github.com/Pyrrah/date-widget,
+Copyright 2026 Pierre-Yves Dick, Apache License 2.0), itself generated with
+@staffbase/create-widget. Files that originate from the generator keep their
+original notice: Copyright 2026, Staffbase SE and contributors, licensed under
+the Apache License, Version 2.0. These files have been modified for this widget.
