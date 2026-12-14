@@ -29,11 +29,11 @@ const BLOCK_REGION_SELECTOR = '[data-c13y-region="custom-block"]';
  */
 const MAX_DEPTH = 30;
 
-/** Ancêtres du widget, en traversant les shadow roots, du plus proche au plus lointain. */
-export const ancestorChain = (start: Element): HTMLElement[] => {
+/** Ancêtres de `start`, en traversant les shadow roots, du plus proche au plus lointain, sans `body` ni `html`. */
+export const ancestorChain = (start: Element, max = MAX_DEPTH): HTMLElement[] => {
   const chain: HTMLElement[] = [];
   let node: Element | null = start;
-  while (node && chain.length < MAX_DEPTH) {
+  while (node && chain.length < max) {
     const parent: Element | null =
       node.parentElement ?? (node.getRootNode() instanceof ShadowRoot ? (node.getRootNode() as ShadowRoot).host : null);
     if (!parent || parent === document.body || parent === document.documentElement) {

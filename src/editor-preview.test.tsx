@@ -37,10 +37,11 @@ describe("EditorPreview", () => {
     jest.mocked(listCollections).mockResolvedValue(NAMES.map(collection));
     jest.mocked(getCollectionFiles).mockResolvedValue({ files: [], unrecognized: 0, sampleKeys: [] });
     render(<EditorPreview webUrl="https://app.example.com" rootPath="/RH" />);
-    expect(await screen.findByRole("button", { name: /^Contrats/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Dossier Contrats/ })).toBeInTheDocument();
     expect(screen.getByText(/^3 dossier\(s\) visible\(s\) sous « \/RH »\. Ce texte n'est visible que dans l'éditeur\.$/)).toBeInTheDocument();
     expect(listCollections).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement());
+    // Ni chargement ni erreur : seule l'annonce du contenu.
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^RH : 2 sous-dossiers, 0 fichier$/));
   });
 
   it("offers no management, even to someone who can manage files", async () => {
@@ -48,7 +49,7 @@ describe("EditorPreview", () => {
     jest.mocked(getCollectionFiles).mockResolvedValue({ files: [], unrecognized: 0, sampleKeys: [] });
     jest.mocked(canManageFiles).mockResolvedValue(true);
     render(<EditorPreview webUrl="https://app.example.com" rootPath="/RH" />);
-    await screen.findByRole("button", { name: /^Contrats/ });
+    await screen.findByRole("button", { name: /^Dossier Contrats/ });
     await act(async () => {});
     expect(screen.queryByRole("button", { name: "Nouveau dossier" })).toBeNull();
   });

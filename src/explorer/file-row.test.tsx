@@ -67,11 +67,20 @@ describe("FileRow", () => {
     expect(download).toHaveAttribute("download");
   });
 
+  it("tells that a file opens in a new tab", () => {
+    renderRow({ file: f("Note.pdf", null, { url: "https://app.example.com/n.pdf" }), showDetails: false });
+    const open = screen.getByRole("link", { name: /\(nouvel onglet\)$/ });
+    expect(open).toHaveAttribute("target", "_blank");
+    expect(within(open).getByText("(nouvel onglet)")).toHaveClass("dex-hidden");
+  });
+
   it("shows the image thumbnail, and the type tile if it fails to load", () => {
     const image = f("photo.png", null, { url: "https://app.example.com/p.png", mimeType: "image/png", thumbnail: "https://app.example.com/t.png" });
     const { container } = renderRow({ file: image, showDetails: true });
     const thumb = container.querySelector("img") as HTMLImageElement;
     expect(thumb).toHaveAttribute("src", "https://app.example.com/t.png");
+    // Chrome donne une image glissée pour un fichier : lâchée sur le volet, elle serait déposée.
+    expect(thumb).toHaveAttribute("draggable", "false");
     fireEvent.error(thumb);
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText("PNG")).toBeInTheDocument();

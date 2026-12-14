@@ -1,7 +1,7 @@
 document-explorer 🗂️
 ====================
 
-Widget Staffbase **« Explorateur de documents »** : affiche, dans une Page ou une News, une arborescence de dossiers et de fichiers construite à partir des collections du File Manager. Les lecteurs naviguent par fil d'Ariane, ouvrent ou téléchargent les fichiers et cherchent par nom ; les personnes qui ont accès à Studio > Fichiers peuvent aussi y créer des dossiers et gérer les fichiers, sans quitter la page.
+Widget Staffbase **« Explorateur de documents »** : affiche, dans une Page ou une News, une arborescence de dossiers et de fichiers construite à partir des collections du File Manager. Les lecteurs naviguent dans l'arbre des dossiers, ouvrent ou téléchargent les fichiers et cherchent par nom ; les personnes qui ont accès à Studio > Fichiers peuvent aussi y créer des dossiers et gérer les fichiers, sans quitter la page.
 
 Le widget interroge la plateforme avec la session de la personne qui lit la page : **aucun jeton d'API n'est embarqué**, et chaque lecteur ne voit que ce que la plateforme l'autorise à consulter.
 
@@ -49,7 +49,9 @@ Les textes vus par les lecteurs sont en français, ou en anglais si la langue de
 Lecture
 -------
 
-Tout lecteur voit, parmi les dossiers que la plateforme l'autorise à consulter : le fil d'Ariane, les sous-dossiers et les fichiers. Un clic sur un fichier l'ouvre, le bouton à droite le télécharge. La recherche par nom porte sur le dossier courant et ses sous-dossiers (jusqu'à 30 dossiers parcourus).
+Tout lecteur voit, parmi les dossiers que la plateforme l'autorise à consulter : à gauche l'arbre des dossiers, à droite le dossier ouvert (fil d'Ariane, recherche, sous-dossiers puis fichiers). L'arbre se déplie avec le chevron ou au clavier : flèches pour se déplacer, Début et Fin pour aller au premier et au dernier dossier, Entrée ou Espace pour ouvrir. Un clic sur un fichier l'ouvre, le bouton à droite le télécharge. La recherche par nom porte sur le dossier courant et ses sous-dossiers (jusqu'à 30 dossiers parcourus).
+
+Quand le bloc fait moins de 600 px de large (application mobile, colonne étroite), l'arbre se replie derrière un bouton qui indique le chemin du dossier ouvert ; choisir un dossier referme le volet.
 
 Si un lecteur voit « /RH/Contrats » mais pas « /RH », « RH » s'affiche et s'ouvre, sans fichiers.
 
@@ -58,12 +60,12 @@ Gestion
 
 Quand « Permettre la gestion » est actif, les personnes qui ont accès à Studio > Fichiers voient en plus :
 
-- **Dossiers** : nouveau dossier, renommer, déplacer, supprimer un dossier vide.
-- **Fichiers** : déposer (plusieurs à la fois, par glisser-déposer), déplacer, copier vers un autre dossier, retirer du dossier, nouvelle version avec une note, historique des versions, supprimer de la plateforme (la fenêtre liste d'abord les pages qui utilisent le fichier).
+- **Dossiers** : une barre d'outils au-dessus de la liste agit sur le dossier ouvert. Dans un dossier qui a une collection : « Déposer des fichiers » (plusieurs à la fois, ou par glisser-déposer n'importe où sur le dossier ouvert), « Nouveau sous-dossier » et le menu « Dossier » (renommer, déplacer, supprimer un dossier vide). Les lignes de sous-dossiers n'ont pas de menu : on ouvre le dossier, puis on agit. Le dossier racine de l'explorateur n'a pas de menu « Dossier » (c'est le réglage « Dossier racine » du bloc).
+- **Fichiers** : menu « ⋯ » de chaque ligne : déplacer, copier vers un autre dossier, retirer du dossier, nouvelle version avec une note, historique des versions, supprimer de la plateforme (la fenêtre liste d'abord les pages qui utilisent le fichier).
 
 Toute action destructrice demande une confirmation. Le widget ne connaît pas les groupes du lecteur : il propose les actions à toute personne qui a accès aux Fichiers, et **la plateforme applique les droits dossier par dossier**. En cas de refus, le message « Vous n'avez pas le droit de modifier ce dossier. » s'affiche.
 
-**Les droits ne sont pas hérités.** Chaque dossier a les siens. Un nouveau dossier copie, à sa création, ceux du plus proche dossier parent qui a une collection (aucun s'il n'y en a pas) ; pour les changer ensuite, le lien « Gérer les droits dans Studio » ouvre Studio. Un dossier sans collection (parent que le lecteur ne voit pas) n'offre aucune action, sauf « Nouveau dossier » à la racine.
+**Les droits ne sont pas hérités.** Chaque dossier a les siens. Un nouveau dossier copie, à sa création, ceux du plus proche dossier parent qui a une collection (aucun s'il n'y en a pas) ; pour les changer ensuite, le lien « Gérer les droits dans Studio » ouvre Studio. Un dossier sans collection (parent que le lecteur ne voit pas) n'offre que le lien vers Studio, plus « Nouveau dossier » s'il est à la racine.
 
 Dans l'éditeur de Studio, l'aperçu n'offre jamais la gestion : on gère depuis la page publiée. Sous l'aperçu, un texte réservé à l'éditeur indique combien de dossiers sont visibles et signale les chemins en double.
 
@@ -102,7 +104,7 @@ Limites connues
 - Studio continue d'afficher les collections en liste plate.
 - La recherche parcourt au plus 30 dossiers.
 
-**À vérifier avant la mise en production** (étapes 5 et 6 de la tâche 0 du plan) :
+**À vérifier avant la mise en production** :
 
 - Ce que voit un compte lecteur ordinaire : collections ouvertes à son groupe, pas de droit `ACCESS_FILE_MANAGER`, création d'une collection refusée (403).
 - L'application mobile : non vérifié.
@@ -130,10 +132,11 @@ En local, l'API Staffbase n'est pas joignable : l'aperçu sert surtout à vérif
 | `src/tree.ts` | Noms de collections, chemins et arbre de dossiers. |
 | `src/api/` | Appels à la plateforme : collections, fichiers, jeton CSRF. |
 | `src/operations/` | Opérations sur les dossiers (créer, renommer, déplacer, supprimer) et les fichiers (déposer, déplacer). |
-| `src/explorer/` | Interface : navigation, recherche, actions, fenêtres de confirmation, textes. |
+| `src/explorer/` | Interface : `explorer.tsx` (disposition, volet en forme étroite, fil d'Ariane, liste), `folder-tree.tsx` (arbre et clavier), `actions.tsx` (barre d'outils, menus), `styles.ts` (boutons neutres), recherche, fenêtres de confirmation, `texts.ts`. |
 | `src/editor-preview.tsx` | Aperçu dans l'éditeur, avec le diagnostic. |
 | `src/platform-style.ts` | Typographie et couleurs du thème Staffbase. |
 | `src/installation-id.ts` | Langue de la page. |
+| `test/neutral-buttons.ts` | Aide de test : tout bouton doit porter `dex-btn` et n'avoir aucun style en ligne qui contredise la feuille neutre de `styles.ts` (Staffbase style tous les boutons). |
 | `dev/` | Simulation de la plateforme pour `npm start` et les tests. |
 
 Déploiement

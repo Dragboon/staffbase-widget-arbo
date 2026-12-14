@@ -162,6 +162,7 @@ export const ROW_CSS = `
 .dex-open .dex-name{text-decoration:${THEME.linkDecoration}}
 .dex-open:hover .dex-name,.dex-open:focus-visible .dex-name{text-decoration:underline}
 .dex-open:hover,.dex-download:hover{background:${THEME.hover}}
+.dex-download{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:32px;min-height:32px}
 .dex-open:focus-visible,.dex-download:focus-visible{outline:2px solid ${THEME.link};outline-offset:-2px}
 `;
 
@@ -172,7 +173,8 @@ export const FileThumb = ({ file }: { file: CollectionFile }): ReactElement => {
   const [failed, setFailed] = useState(false);
   const kind = fileKind(file);
   if (file.thumbnail && kind === "image" && !failed) {
-    return <img src={file.thumbnail} alt="" loading="lazy" onError={() => setFailed(true)} style={{ ...TILE, objectFit: "cover" }} />;
+    // Pas glissable : Chrome donne une image glissée pour un fichier, et le volet la déposerait.
+    return <img src={file.thumbnail} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} style={{ ...TILE, objectFit: "cover" }} />;
   }
   const [background, color] = KIND_COLORS[kind];
   return (
@@ -230,6 +232,7 @@ export const FileRow = ({ file, showDetails, lang, actions, path }: FileRowProps
       {file.url ? (
         <a className="dex-open" href={file.url} target="_blank" rel="noopener noreferrer" style={ROW}>
           {content}
+          <span className="dex-hidden"> {t.newTab}</span>
         </a>
       ) : (
         <div style={ROW}>{content}</div>

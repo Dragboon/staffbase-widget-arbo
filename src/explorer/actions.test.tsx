@@ -8,6 +8,7 @@ import { deleteMedium, getUsage, getVersions, replaceMedium } from "../api/media
 import { moveFile, uploadFiles, type UploadReport } from "../operations/files";
 import { createFolder, deleteFolder, OperationError, renameFolder } from "../operations/folders";
 import type { CollectionSummary } from "../tree";
+import { expectNeutralButtons } from "../../test/neutral-buttons";
 
 jest.mock("../api/collections");
 jest.mock("../api/media");
@@ -54,9 +55,9 @@ beforeEach(() => {
 /** Explorateur ouvert sur RH, droits de gestion chargés. */
 async function openRh(): Promise<void> {
   render(<Explorer webUrl={WEB_URL} />);
-  fireEvent.click(await screen.findByRole("button", { name: /^RH/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Dossier RH/ }));
   await screen.findByRole("link", { name: /^Note\.pdf/ });
-  await screen.findByRole("button", { name: "Nouveau dossier" });
+  await screen.findByRole("button", { name: "Nouveau sous-dossier" });
 }
 
 /** Choisit `item` dans le menu « Actions » de `name`. */
@@ -64,6 +65,27 @@ function choose(name: string, item: string): void {
   fireEvent.click(screen.getByRole("button", { name: `Actions sur ${name}` }));
   fireEvent.click(screen.getByRole("button", { name: item }));
 }
+
+/** Choisit `item` dans le menu « Dossier » du dossier ouvert `name`. */
+function chooseOnFolder(name: string, item: string): void {
+  fireEvent.click(screen.getByRole("button", { name: `Dossier « ${name} » : actions` }));
+  fireEvent.click(screen.getByRole("button", { name: item }));
+}
+
+/** Ouvre le sous-dossier `name` depuis la liste. */
+const openRow = (name: string): boolean => fireEvent.click(screen.getByRole("button", { name: new RegExp(`^Dossier ${name}`) }));
+
+const treeitem = (name: string): HTMLElement => screen.getByRole("treeitem", { name });
+
+/** Commandes présentes dans la barre du dossier ouvert. */
+const commands = (): string[] =>
+  [
+    screen.queryByLabelText("Déposer des fichiers") && "Déposer des fichiers",
+    screen.queryByRole("button", { name: "Nouveau sous-dossier" }) && "Nouveau sous-dossier",
+    screen.queryByRole("button", { name: "Nouveau dossier" }) && "Nouveau dossier",
+    screen.queryByRole("button", { name: /^Dossier « .* » : actions$/ }) && "Dossier",
+    screen.queryByRole("link", { name: "Gérer les droits dans Studio" }) && "Studio",
+  ].filter((c): c is string => typeof c === "string");
 
 const status = (): HTMLElement => screen.getByRole("status");
 
@@ -73,7 +95,7 @@ describe("Management from the explorer", () => {
   it("shows no action without ACCESS_FILE_MANAGER, nor when the editor turned editing off", async () => {
     jest.mocked(canManageFiles).mockResolvedValue(false);
     const { unmount } = render(<Explorer webUrl={WEB_URL} />);
-    await screen.findByRole("button", { name: /^RH/ });
+    await screen.findByRole("button", { name: /^Dossier RH/ });
     await waitFor(() => expect(canManageFiles).toHaveBeenCalledWith(WEB_URL));
     await act(async () => {});
     expect(screen.queryByRole("button", { name: "Nouveau dossier" })).toBeNull();
@@ -82,7 +104,7 @@ describe("Management from the explorer", () => {
 
     jest.mocked(canManageFiles).mockClear().mockResolvedValue(true);
     render(<Explorer webUrl={WEB_URL} allowEdit="false" />);
-    await screen.findByRole("button", { name: /^RH/ });
+    await screen.findByRole("button", { name: /^Dossier RH/ });
     await act(async () => {});
     expect(screen.queryByRole("button", { name: "Nouveau dossier" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Actions/ })).toBeNull();
@@ -96,14 +118,14 @@ describe("Management from the explorer", () => {
 
     expect(await screen.findByRole("button", { name: "Nouveau dossier" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Déposer des fichiers")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Actions sur RH" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /: actions$/ })).toBeNull();
     const studio = screen.getByRole("link", { name: "Gérer les droits dans Studio" });
     expect(studio).toHaveAttribute("href", `${WEB_URL}/studio/filemanager/collections`);
     expect(studio).toHaveAttribute("target", "_blank");
     expect(studio).toHaveAttribute("rel", "noopener noreferrer");
 
-    fireEvent.click(screen.getByRole("button", { name: "RH" }));
-    expect(screen.getByRole("button", { name: "Actions sur Contrats" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dossier RH" }));
+    expect(screen.queryByRole("button", { name: /: actions$/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Nouveau dossier" })).toBeNull();
     expect(screen.queryByLabelText("Déposer des fichiers")).toBeNull();
   });
@@ -113,8 +135,8 @@ describe("Management from the explorer", () => {
     jest.mocked(createFolder).mockResolvedValue(collection("contrats", "/RH/Contrats"));
     await openRh();
 
-    fireEvent.click(screen.getByRole("button", { name: "Nouveau dossier" }));
-    const dialog = screen.getByRole("dialog", { name: "Nouveau dossier" });
+    fireEvent.click(screen.getByRole("button", { name: "Nouveau sous-dossier" }));
+    const dialog = screen.getByRole("dialog", { name: "Nouveau sous-dossier" });
     fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Contrats" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Créer" }));
 
@@ -123,6 +145,174 @@ describe("Management from the explorer", () => {
     expect(createFolder).toHaveBeenCalledWith(WEB_URL, expect.objectContaining({ root: expect.anything() }), expect.objectContaining({ path: ["RH"] }), "Contrats");
     expect(status()).toHaveTextContent("Dossier « /RH/Contrats » créé.");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes an open menu on a click elsewhere, when the focus leaves it, or on Escape", async () => {
+    await openRh();
+    const toggle = screen.getByRole("button", { name: "Actions sur Note.pdf" });
+    const open = (): void => {
+      fireEvent.click(toggle);
+      expect(screen.getByRole("button", { name: "Supprimer de la plateforme" })).toBeInTheDocument();
+    };
+    const closed = (): void => expect(screen.queryByRole("button", { name: "Supprimer de la plateforme" })).toBeNull();
+
+    open();
+    fireEvent.pointerDown(screen.getByRole("heading", { name: "RH" }));
+    closed();
+
+    open();
+    fireEvent.focusOut(toggle, { relatedTarget: screen.getByRole("searchbox") });
+    closed();
+
+    open();
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    closed();
+    expect(toggle).toHaveFocus();
+  });
+
+  it("closes an open menu on a click outside the block's shadow root, not on one of its items", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const container = host.attachShadow({ mode: "open" }).appendChild(document.createElement("div"));
+    const block = within(container);
+    const { unmount } = render(<Explorer webUrl={WEB_URL} />, { container });
+    fireEvent.click(await block.findByRole("button", { name: /^Dossier RH/ }));
+    fireEvent.click(await block.findByRole("button", { name: "Actions sur Note.pdf" }));
+
+    fireEvent.pointerDown(block.getByRole("button", { name: "Historique" }));
+    expect(block.getByRole("button", { name: "Historique" })).toBeInTheDocument();
+
+    fireEvent.pointerDown(document.body);
+    expect(block.queryByRole("button", { name: "Historique" })).toBeNull();
+    unmount();
+    host.remove();
+  });
+
+  it("keeps a menu open when the focus leaves it for nothing (Safari, click on an item)", async () => {
+    await openRh();
+    const toggle = screen.getByRole("button", { name: "Actions sur Note.pdf" });
+    fireEvent.click(toggle);
+    fireEvent.focusOut(toggle, { relatedTarget: null });
+    expect(screen.getByRole("button", { name: "Historique" })).toBeInTheDocument();
+  });
+
+  it("keeps a single menu open", async () => {
+    jest.mocked(getCollectionFiles).mockResolvedValue({ files: [file("Note.pdf"), file("Autre.pdf")], unrecognized: 0, sampleKeys: [] });
+    await openRh();
+    for (const name of ["Note.pdf", "Autre.pdf"]) {
+      const toggle = screen.getByRole("button", { name: `Actions sur ${name}` });
+      fireEvent.pointerDown(toggle);
+      fireEvent.click(toggle);
+    }
+    expect(document.querySelectorAll('button[aria-expanded="true"]')).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Actions sur Autre.pdf" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  /** Ouvre le menu de Note.pdf avec des rectangles simulés ; `scroller` : ancêtre qui défile (overflow auto), sinon la fenêtre. */
+  async function openWith(view: { top: number; bottom: number }, button: { top: number; bottom: number }, scroller?: { top: number; bottom: number }): Promise<Element | null> {
+    await openRh();
+    const toggle = screen.getByRole("button", { name: "Actions sur Note.pdf" });
+    const rect = (top: number, bottom: number): DOMRect => ({ top, bottom, height: bottom - top, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) });
+    const holder = toggle.parentElement?.parentElement as HTMLElement;
+    if (scroller) {
+      holder.style.overflowY = "auto";
+    }
+    const spy = jest.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === "UL") return rect(0, 120);
+      if (this === toggle) return rect(button.top, button.bottom);
+      return scroller && this === holder ? rect(scroller.top, scroller.bottom) : rect(-10000, 10000);
+    });
+    const height = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { value: view.bottom, configurable: true });
+    try {
+      fireEvent.click(toggle);
+      return document.querySelector(".dex-menu");
+    } finally {
+      spy.mockRestore();
+      Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
+    }
+  }
+
+  it("opens upward when there is no room below the window", async () => {
+    expect(await openWith({ top: 0, bottom: 500 }, { top: 450, bottom: 480 })).toHaveClass("dex-menu-up");
+  });
+
+  it("measures the room below against the nearest scrolling ancestor, not the window", async () => {
+    // Fenêtre haute (1000) : place dessous ; le conteneur qui défile s'arrête à 300 : pas assez.
+    expect(await openWith({ top: 0, bottom: 1000 }, { top: 250, bottom: 280 }, { top: 0, bottom: 300 })).toHaveClass("dex-menu-up");
+  });
+
+  it("stays below when there is even less room above", async () => {
+    expect(await openWith({ top: 0, bottom: 100 }, { top: 10, bottom: 40 })).not.toHaveClass("dex-menu-up");
+  });
+
+  // Menu de 120 px plus 4 px de marge ; le conteneur dépasse de la fenêtre.
+  it.each([
+    { side: "upward when only the part above the window is not cut", view: 100, button: [10, 40], holder: [-500, 60], up: true },
+    { side: "downward when only the part below the window is not cut", view: 100, button: [60, 90], holder: [0, 500], up: false },
+    { side: "on the more visible side when neither is cut", view: 200, button: [110, 140], holder: [-500, 1000], up: true },
+    { side: "on the side less cut when both are", view: 100, button: [20, 50], holder: [-50, 90], up: true },
+  ])("fitting on neither side of the window, opens $side", async ({ view, button, holder, up }) => {
+    const menu = await openWith({ top: 0, bottom: view }, { top: button[0], bottom: button[1] }, { top: holder[0], bottom: holder[1] });
+    expect(menu?.className).toBe(up ? "dex-menu dex-menu-up" : "dex-menu");
+  });
+
+  it("opens upward when an element around the block, outside its shadow root, cuts what is below", async () => {
+    // Comme sur une page Staffbase : le bloc est enveloppé d'un overflow:hidden exactement à sa hauteur.
+    const wrapper = document.body.appendChild(document.createElement("div"));
+    wrapper.style.overflowY = "hidden";
+    const host = wrapper.appendChild(document.createElement("div"));
+    const container = host.attachShadow({ mode: "open" }).appendChild(document.createElement("div"));
+    const block = within(container);
+    const { unmount } = render(<Explorer webUrl={WEB_URL} />, { container });
+    fireEvent.click(await block.findByRole("button", { name: /^Dossier RH/ }));
+    const toggle = await block.findByRole("button", { name: "Actions sur Note.pdf" });
+    const rect = (top: number, bottom: number): DOMRect => ({ top, bottom, height: bottom - top, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) });
+    const spy = jest.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.tagName === "UL" ? rect(0, 120) : this === toggle ? rect(250, 280) : this === wrapper ? rect(0, 300) : rect(0, 10000);
+    });
+    try {
+      fireEvent.click(toggle);
+      expect(container.querySelector(".dex-menu")).toHaveClass("dex-menu-up");
+    } finally {
+      spy.mockRestore();
+      unmount();
+      wrapper.remove();
+    }
+  });
+
+  it.each([
+    { place: "aligned right when it fits", pane: 350, button: 260, menu: "dex-menu", shift: "" },
+    { place: "aligned left at the start of a row", pane: 350, button: 0, menu: "dex-menu dex-menu-left", shift: "0px" },
+    { place: "shifted to fit between both edges", pane: 273, button: 133, menu: "dex-menu dex-menu-left", shift: "-94px" },
+    { place: "at the left edge when the pane is narrower than the menu", pane: 200, button: 100, menu: "dex-menu dex-menu-left", shift: "-100px" },
+  ])("opens the menu $place, the same at every opening", async ({ pane, button, menu, shift }) => {
+    await openRh();
+    const toggle = screen.getByRole("button", { name: "Dossier « RH » : actions" });
+    const block = toggle.closest(".dex") as HTMLElement;
+    Object.defineProperty(block, "clientWidth", { value: pane });
+    // Bloc à 20 px du bord de la fenêtre, menu de 234 px, bouton de 90 px.
+    const rect = (left: number, width: number): DOMRect => ({ left, right: left + width, width, top: 0, bottom: 0, height: 0, x: left, y: 0, toJSON: () => ({}) });
+    const spy = jest.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this === block ? rect(20, pane) : this === toggle ? rect(20 + button, 90) : rect(0, 234);
+    });
+    try {
+      for (let i = 0; i < 2; i++) {
+        fireEvent.click(toggle);
+        const list = block.querySelector(".dex-menu") as HTMLElement;
+        expect(list.className).toBe(menu);
+        expect(list.style.marginLeft).toBe(shift);
+        fireEvent.click(toggle);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("shows « ⋯ » on a file's menu, named for the file", async () => {
+    await openRh();
+    const toggle = screen.getByRole("button", { name: "Actions sur Note.pdf" });
+    expect(toggle).toHaveTextContent("⋯");
+    expect(toggle.firstElementChild).toHaveAttribute("aria-hidden", "true");
   });
 
   it("lists the pages using a file before deleting it, and « Annuler » deletes nothing", async () => {
@@ -181,8 +371,9 @@ describe("Management from the explorer", () => {
       .mockResolvedValueOnce({ done: 1, failed: { name: "/RH/Contrats/2026", error: new ApiError(500, "HTTP 500") }, skipped: 1 })
       .mockResolvedValueOnce({ done: 2, failed: null, skipped: 0 });
     await openRh();
+    openRow("Contrats");
 
-    choose("Contrats", "Renommer");
+    chooseOnFolder("Contrats", "Renommer");
     const dialog = screen.getByRole("dialog", { name: "Renommer « Contrats »" });
     const input = within(dialog).getByLabelText("Nom du dossier");
     expect(input).toHaveValue("Contrats");
@@ -206,10 +397,11 @@ describe("Management from the explorer", () => {
   it("renames with the rights read again just before, not those of the displayed folders", async () => {
     jest.mocked(renameFolder).mockImplementation(jest.requireActual<typeof import("../operations/folders")>("../operations/folders").renameFolder);
     await openRh();
+    openRow("Contrats");
     // Droits changés dans Studio depuis l'affichage de l'arbre.
     jest.mocked(listCollections).mockResolvedValueOnce([RH, { ...collection("contrats", "/RH/Contrats"), accessorIds: ["g2"], adminIds: ["a2"] }]);
 
-    choose("Contrats", "Renommer");
+    chooseOnFolder("Contrats", "Renommer");
     const dialog = screen.getByRole("dialog", { name: "Renommer « Contrats »" });
     fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Accords" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Renommer" }));
@@ -222,14 +414,154 @@ describe("Management from the explorer", () => {
   it("moves a folder to a folder picked outside itself and its current parent", async () => {
     jest.mocked(renameFolder).mockResolvedValue({ done: 2, failed: null, skipped: 0 });
     await openRh();
+    openRow("Contrats");
 
-    choose("Contrats", "Déplacer");
+    chooseOnFolder("Contrats", "Déplacer");
     const dialog = screen.getByRole("dialog", { name: "Déplacer « Contrats » vers…" });
     expect(labels(dialog)).toEqual(["Tous les dossiers", "/Finance", "Annuler"]);
     fireEvent.click(within(dialog).getByRole("button", { name: "/Finance" }));
 
     await waitFor(() => expect(status()).toHaveTextContent("2 dossiers renommés."));
     expect(renameFolder).toHaveBeenCalledWith(WEB_URL, expect.anything(), ["RH", "Contrats"], ["Finance", "Contrats"]);
+  });
+
+  it("shows the toolbar matching the open folder", async () => {
+    // Racine de l'explorateur sans collection.
+    const first = render(<Explorer webUrl={WEB_URL} />);
+    await screen.findByRole("button", { name: "Nouveau dossier" });
+    expect(commands()).toEqual(["Nouveau dossier", "Studio"]);
+
+    // Dossier avec collection ; ses lignes de sous-dossier n'ont plus de menu.
+    openRow("RH");
+    expect(commands()).toEqual(["Déposer des fichiers", "Nouveau sous-dossier", "Dossier", "Studio"]);
+    expect(within(screen.getByRole("button", { name: /^Dossier Contrats/ }).closest("li") as HTMLElement).getAllByRole("button")).toHaveLength(1);
+    const menu = screen.getByRole("button", { name: "Dossier « RH » : actions" });
+    fireEvent.click(menu);
+    expect(labels(menu.parentElement as HTMLElement)).toEqual(["Dossier ▾", "Renommer", "Déplacer", "Supprimer"]);
+    expect(within(menu).getByText("▾")).toHaveAttribute("aria-hidden", "true");
+    expectNeutralButtons(screen.getByTestId("document-explorer"));
+    first.unmount();
+
+    // Dossier intermédiaire sans collection.
+    jest.mocked(listCollections).mockResolvedValue([collection("a26", "/Achats/2026")]);
+    const second = render(<Explorer webUrl={WEB_URL} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Dossier Achats/ }));
+    await screen.findByRole("link", { name: "Gérer les droits dans Studio" });
+    expect(commands()).toEqual(["Studio"]);
+    second.unmount();
+
+    // Racine de l'explorateur avec collection : la renommer ou la supprimer casserait le réglage de la page.
+    jest.mocked(listCollections).mockResolvedValue(COLLECTIONS);
+    render(<Explorer webUrl={WEB_URL} rootPath="/RH" />);
+    await screen.findByRole("button", { name: "Nouveau sous-dossier" });
+    expect(commands()).toEqual(["Déposer des fichiers", "Nouveau sous-dossier", "Studio"]);
+  });
+
+  it("renames the open folder and keeps it open at its new path", async () => {
+    jest.mocked(renameFolder).mockResolvedValue({ done: 1, skipped: 0, failed: null });
+    await openRh();
+    jest.mocked(listCollections).mockResolvedValue([collection("rh", "/Ressources humaines", 1), collection("finance", "/Finance")]);
+
+    chooseOnFolder("RH", "Renommer");
+    const dialog = screen.getByRole("dialog", { name: "Renommer « RH »" });
+    fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Ressources humaines" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Renommer" }));
+
+    expect(await screen.findByRole("heading", { level: 4, name: "Ressources humaines" })).toBeInTheDocument();
+    expect(treeitem("Ressources humaines")).toHaveAttribute("aria-selected", "true");
+    expect(renameFolder).toHaveBeenCalledWith(WEB_URL, expect.anything(), ["RH"], ["Ressources humaines"]);
+  });
+
+  it("moves the open folder and keeps it open under its new parent", async () => {
+    jest.mocked(renameFolder).mockResolvedValue({ done: 2, skipped: 0, failed: null });
+    await openRh();
+    openRow("Contrats");
+    jest.mocked(listCollections).mockResolvedValue([RH, collection("finance", "/Finance"), collection("contrats", "/Finance/Contrats"), collection("c2026", "/Finance/Contrats/2026")]);
+
+    chooseOnFolder("Contrats", "Déplacer");
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Déplacer « Contrats » vers…" })).getByRole("button", { name: "/Finance" }));
+
+    const breadcrumb = screen.getByRole("navigation", { name: "Fil d'Ariane" });
+    expect(await within(breadcrumb).findByRole("button", { name: "Finance" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 4, name: "Contrats" })).toBeInTheDocument();
+    // Ses nouveaux parents sont dépliés : il reste visible et choisi dans l'arbre.
+    expect(treeitem("Contrats")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("deletes the open folder and opens its parent", async () => {
+    await openRh();
+    openRow("Contrats");
+
+    chooseOnFolder("Contrats", "Supprimer");
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Supprimer le dossier « Contrats » ?" })).getByRole("button", { name: "Supprimer" }));
+
+    // Rechargement inchangé (Contrats encore listé) : seule l'opération ramène au parent.
+    await waitFor(() => expect(status()).toHaveTextContent("Dossier supprimé."));
+    // Le menu de Contrats n'existe plus : le focus va au titre, pas au menu de RH.
+    expect(screen.getByRole("heading", { level: 4, name: "RH" })).toHaveFocus();
+  });
+
+  it("clears the search with the deleted folder, not the one typed in another folder meanwhile", async () => {
+    let finish: () => void = () => {};
+    jest.mocked(deleteFolder).mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    await openRh();
+    const removeContrats = (): void => {
+      openRow("Contrats");
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "note" } });
+      chooseOnFolder("Contrats", "Supprimer");
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Supprimer" }));
+    };
+
+    removeContrats();
+    await act(async () => finish());
+    await waitFor(() => expect(status()).toHaveTextContent("Dossier supprimé."));
+    expect(screen.getByRole("heading", { level: 4, name: "RH" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+
+    removeContrats();
+    fireEvent.click(within(treeitem("Finance")).getByText("Finance"));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "budget" } });
+    await act(async () => finish());
+    await waitFor(() => expect(status()).toHaveTextContent("Dossier supprimé."));
+    expect(screen.getByRole("heading", { level: 4, name: "Finance" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox")).toHaveValue("budget");
+  });
+
+  it("creates a subfolder and unfolds the open folder to show it", async () => {
+    jest.mocked(createFolder).mockResolvedValue(collection("paie", "/RH/Paie"));
+    await openRh();
+    fireEvent.click(treeitem("RH").querySelector(".dex-tree-chevron") as HTMLElement);
+    expect(treeitem("RH")).toHaveAttribute("aria-expanded", "false");
+    jest.mocked(listCollections).mockResolvedValue([...COLLECTIONS, collection("paie", "/RH/Paie")]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Nouveau sous-dossier" }));
+    const dialog = screen.getByRole("dialog", { name: "Nouveau sous-dossier" });
+    fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Paie" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Créer" }));
+
+    expect(await screen.findByRole("treeitem", { name: "Paie" })).toBeInTheDocument();
+    expect(treeitem("RH")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("falls back to the nearest folder left when the open folder vanished, and forgets the vanished unfolded folders", async () => {
+    jest.mocked(uploadFiles).mockResolvedValue({ added: [], failed: [{ name: "a.pdf", error: new ApiError(404, "HTTP 404") }] });
+    await openRh();
+    openRow("Contrats");
+    expect(treeitem("Contrats")).toHaveAttribute("aria-expanded", "true");
+    // Contrats et 2026 supprimés ailleurs pendant que Contrats est ouvert.
+    jest.mocked(listCollections).mockResolvedValue([RH, collection("finance", "/Finance")]);
+
+    fireEvent.change(screen.getByLabelText("Déposer des fichiers"), { target: { files: [new File(["a"], "a.pdf")] } });
+    expect(await screen.findByRole("heading", { level: 4, name: "RH" })).toBeInTheDocument();
+    expect(treeitem("RH")).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("treeitem", { name: "Contrats" })).toBeNull();
+
+    // Contrats revient plus tard, un autre dossier étant ouvert : il revient replié.
+    fireEvent.click(within(treeitem("Finance")).getByText("Finance"));
+    jest.mocked(listCollections).mockResolvedValue(COLLECTIONS);
+    fireEvent.change(screen.getByLabelText("Déposer des fichiers"), { target: { files: [new File(["b"], "b.pdf")] } });
+    expect(await screen.findByRole("treeitem", { name: "Contrats" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("treeitem", { name: "2026" })).toBeNull();
   });
 
   it("uploads the chosen or dropped files into the folder and names the ones that failed", async () => {
@@ -245,17 +577,71 @@ describe("Management from the explorer", () => {
     fireEvent.change(screen.getByLabelText("Déposer des fichiers"), { target: { files: [a, b] } });
     await waitFor(() => expect(status()).toHaveTextContent("Dépôt 1 / 2…"));
     expect(uploadFiles).toHaveBeenCalledWith(WEB_URL, RH, [a, b], expect.any(Function));
-    expect(screen.getByRole("button", { name: "Nouveau dossier" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Nouveau sous-dossier" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Actions sur Note.pdf" })).toBeDisabled();
 
     await act(async () => finish({ added: ["m1"], failed: [{ name: "b.pdf", error: new ApiError(500, "HTTP 500") }] }));
     expect(status()).toHaveTextContent("1 fichier déposé. Échec du dépôt : b.pdf.");
-    expect(screen.getByRole("button", { name: "Nouveau dossier" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Nouveau sous-dossier" })).toBeEnabled();
 
     jest.mocked(uploadFiles).mockResolvedValue({ added: ["m2"], failed: [] });
     fireEvent.drop(screen.getByRole("link", { name: /^Note\.pdf/ }).closest("ul") as HTMLElement, { dataTransfer: { files: [a] } });
     await waitFor(() => expect(status()).toHaveTextContent("1 fichier déposé."));
     expect(uploadFiles).toHaveBeenLastCalledWith(WEB_URL, RH, [a], expect.any(Function));
+  });
+
+  it("takes files dropped anywhere on the open folder's pane, and never lets the browser open a dropped file", async () => {
+    let finish: (report: UploadReport) => void = () => {};
+    jest.mocked(uploadFiles).mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    await openRh();
+    const pane = document.querySelector(".dex-main") as HTMLElement;
+    const a = new File(["a"], "a.pdf");
+    const files = { files: [a], types: ["Files"], dropEffect: "copy" };
+    /** Survol puis dépôt ; vrai si le navigateur est empêché d'ouvrir le fichier. */
+    const drop = (): boolean => {
+      const over = fireEvent.dragOver(pane, { dataTransfer: files });
+      const dropped = fireEvent.drop(pane, { dataTransfer: files });
+      return !over && !dropped;
+    };
+
+    fireEvent.dragOver(pane, { dataTransfer: files });
+    expect(pane).toHaveClass("dex-drop");
+    expect(drop()).toBe(true);
+    expect(pane).not.toHaveClass("dex-drop");
+    expect(uploadFiles).toHaveBeenCalledTimes(1);
+    expect(uploadFiles).toHaveBeenCalledWith(WEB_URL, RH, [a], expect.any(Function));
+
+    // Zone inactive : opération en cours, recherche, dossier sans collection. Le fichier n'est ni déposé ni ouvert.
+    expect(drop()).toBe(true);
+    await act(async () => finish({ added: ["m1"], failed: [] }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "note" } });
+    await screen.findByRole("link", { name: /^Note\.pdf/ });
+    fireEvent.dragOver(pane, { dataTransfer: files });
+    expect(pane).not.toHaveClass("dex-drop");
+    expect(drop()).toBe(true);
+    fireEvent.click(within(treeitem("Tous les dossiers")).getByText("Tous les dossiers"));
+    expect(drop()).toBe(true);
+    expect(uploadFiles).toHaveBeenCalledTimes(1);
+
+    // Du texte glissé dans la recherche reste l'affaire du navigateur.
+    const text = { files: [], types: ["text/plain"] };
+    expect(fireEvent.dragOver(screen.getByRole("searchbox"), { dataTransfer: text })).toBe(true);
+    expect(fireEvent.drop(screen.getByRole("searchbox"), { dataTransfer: text })).toBe(true);
+  });
+
+  it("uploads nothing when a reader drops a file on the pane", async () => {
+    jest.mocked(canManageFiles).mockResolvedValue(false);
+    render(<Explorer webUrl={WEB_URL} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Dossier RH/ }));
+    await screen.findByRole("link", { name: /^Note\.pdf/ });
+    const pane = document.querySelector(".dex-main") as HTMLElement;
+    const files = { files: [new File(["a"], "a.pdf")], types: ["Files"], dropEffect: "copy" };
+
+    fireEvent.dragOver(pane, { dataTransfer: files });
+    expect(pane).not.toHaveClass("dex-drop");
+    // Refusé, mais pas ouvert non plus par le navigateur.
+    expect(fireEvent.drop(pane, { dataTransfer: files })).toBe(false);
+    expect(uploadFiles).not.toHaveBeenCalled();
   });
 
   it("explains a refused deletion: folder not empty, or no right on the folder (403)", async () => {
@@ -264,13 +650,14 @@ describe("Management from the explorer", () => {
       .mockRejectedValueOnce(new OperationError("not-empty"))
       .mockRejectedValueOnce(new ApiError(403, "HTTP 403"));
     await openRh();
+    openRow("Contrats");
 
-    choose("Contrats", "Supprimer");
+    chooseOnFolder("Contrats", "Supprimer");
     fireEvent.click(within(screen.getByRole("dialog", { name: "Supprimer le dossier « Contrats » ?" })).getByRole("button", { name: "Supprimer" }));
     await waitFor(() => expect(status()).toHaveTextContent("Le dossier n'est pas vide : supprimez d'abord ses fichiers et sous-dossiers."));
     expect(deleteFolder).toHaveBeenCalledWith(WEB_URL, expect.objectContaining({ path: ["RH", "Contrats"] }));
 
-    choose("Contrats", "Supprimer");
+    chooseOnFolder("Contrats", "Supprimer");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Supprimer" }));
     await waitFor(() => expect(status()).toHaveTextContent("Vous n'avez pas le droit de modifier ce dossier."));
     // Rechargé après chaque échec aussi.
@@ -301,6 +688,297 @@ describe("Management from the explorer", () => {
     expect(screen.getByRole("link", { name: /^Sans id\.pdf/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Actions sur Note.pdf" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Actions sur Sans id.pdf" })).toBeNull();
+  });
+
+  it("keeps the name dialog open with the error under the field", async () => {
+    await openRh();
+    fireEvent.click(screen.getByRole("button", { name: "Nouveau sous-dossier" }));
+    const dialog = screen.getByRole("dialog", { name: "Nouveau sous-dossier" });
+    const input = within(dialog).getByRole("textbox", { name: "Nom du dossier" });
+    const create = within(dialog).getByRole("button", { name: "Créer" });
+
+    // Champ vide : message sous le champ, pas la bulle du navigateur.
+    fireEvent.click(create);
+    expect(screen.getByRole("dialog", { name: "Nouveau sous-dossier" })).toBe(dialog);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription("Le nom est vide.");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Le nom est vide.");
+    expect(input).toHaveAttribute("aria-required", "true");
+
+    fireEvent.change(input, { target: { value: "a/b" } });
+    fireEvent.click(create);
+    expect(screen.getByRole("dialog", { name: "Nouveau sous-dossier" })).toBe(dialog);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription("Le nom ne peut pas contenir « / ».");
+    expect(input).toHaveValue("a/b");
+    expect(input).toHaveFocus();
+
+    fireEvent.change(input, { target: { value: "Contrats" } });
+    fireEvent.click(create);
+    expect(input).toHaveAccessibleDescription("Un dossier porte déjà ce nom.");
+    expect(createFolder).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Annuler" }));
+
+    // Son propre nom n'est pas « déjà pris » : la fenêtre se ferme sans appel.
+    openRow("Contrats");
+    chooseOnFolder("Contrats", "Renommer");
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Renommer « Contrats »" })).getByRole("button", { name: "Renommer" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(renameFolder).not.toHaveBeenCalled();
+  });
+
+  it("gives a collection to an intermediate folder, but never renames a folder onto it, which would merge the two", async () => {
+    jest.mocked(createFolder).mockResolvedValue(collection("projets", "/Projets"));
+    jest.mocked(listCollections).mockResolvedValue([RH, collection("alpha", "/Projets/Alpha")]);
+    await openRh();
+    const submit = (title: string, confirm: string): HTMLElement => {
+      const dialog = screen.getByRole("dialog", { name: title });
+      fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Projets" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: confirm }));
+      return dialog;
+    };
+
+    chooseOnFolder("RH", "Renommer");
+    const dialog = submit("Renommer « RH »", "Renommer");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Un dossier porte déjà ce nom.");
+    expect(renameFolder).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Annuler" }));
+
+    fireEvent.click(within(treeitem("Tous les dossiers")).getByText("Tous les dossiers"));
+    fireEvent.click(screen.getByRole("button", { name: "Nouveau dossier" }));
+    submit("Nouveau dossier", "Créer");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(status()).toHaveTextContent("Dossier « /Projets » créé."));
+    expect(createFolder).toHaveBeenCalledWith(WEB_URL, expect.anything(), expect.objectContaining({ path: [] }), "Projets");
+  });
+
+  it("puts the focus on the open folder's title when the focused row is gone after an operation", async () => {
+    jest.mocked(getUsage).mockResolvedValue({ pages: [], partial: false });
+    await openRh();
+    const toggle = screen.getByRole("button", { name: "Actions sur Note.pdf" });
+    choose("Note.pdf", "Supprimer de la plateforme");
+    const dialog = await screen.findByRole("dialog", { name: "Supprimer « Note.pdf » de la plateforme ?" });
+    expect(toggle).toHaveFocus();
+    // Rechargement suivant sans Note.pdf.
+    jest.mocked(getCollectionFiles).mockResolvedValue({ files: [], unrecognized: 0, sampleKeys: [] });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Supprimer" }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: /^Note\.pdf/ })).toBeNull());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 4, name: "RH" })).toHaveFocus());
+  });
+
+  it("gives the focus back to the menu button when its row is still there after an operation", async () => {
+    jest.mocked(addEntries).mockRejectedValueOnce(new ApiError(500, "HTTP 500"));
+    await openRh();
+    for (const message of ["L'opération a échoué.", "Fichier copié vers « /Finance »."]) {
+      choose("Note.pdf", "Copier vers");
+      const target = within(screen.getByRole("dialog")).getByRole("button", { name: "/Finance" });
+      // Comme dans un navigateur : le focus est dans la fenêtre quand elle se ferme.
+      act(() => target.focus());
+      fireEvent.click(target);
+      await waitFor(() => expect(status()).toHaveTextContent(message));
+      expect(screen.getByRole("button", { name: "Actions sur Note.pdf" })).toHaveFocus();
+    }
+  });
+
+  it("leaves the focus alone when it was on the page before a drop, or moved elsewhere during the operation", async () => {
+    let finish: (report: UploadReport) => void = () => {};
+    jest.mocked(uploadFiles).mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    await openRh();
+    const drop = (): boolean =>
+      fireEvent.drop(screen.getByRole("link", { name: /^Note\.pdf/ }).closest("ul") as HTMLElement, { dataTransfer: { files: [new File(["a"], "a.pdf")] } });
+
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.body).toHaveFocus();
+    drop();
+    await act(async () => finish({ added: ["m1"], failed: [] }));
+    await waitFor(() => expect(status()).toHaveTextContent("1 fichier déposé."));
+    expect(document.body).toHaveFocus();
+
+    act(() => screen.getByRole("button", { name: "Nouveau sous-dossier" }).focus());
+    drop();
+    act(() => screen.getByRole("searchbox").focus());
+    await act(async () => finish({ added: ["m1"], failed: [] }));
+    await waitFor(() => expect(status()).toHaveTextContent("1 fichier déposé."));
+    expect(screen.getByRole("searchbox")).toHaveFocus();
+  });
+
+  it("says « Opération en cours… » and marks the list busy during an operation", async () => {
+    let finish: () => void = () => {};
+    jest.mocked(deleteFolder).mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    await openRh();
+    openRow("Contrats");
+
+    chooseOnFolder("Contrats", "Supprimer");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Supprimer" }));
+    expect(status()).toHaveTextContent("Opération en cours…");
+    expect(screen.getByRole("button", { name: /^Dossier 2026/ }).closest("ul")).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => finish());
+    await waitFor(() => expect(status()).toHaveTextContent("Dossier supprimé."));
+    expect(screen.getByRole("button", { name: /^Dossier Contrats/ }).closest("ul")).not.toHaveAttribute("aria-busy", "true");
+  });
+
+  it("dims the upload button during an operation, like the other buttons", async () => {
+    let finish: () => void = () => {};
+    jest.mocked(removeEntries).mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    await openRh();
+    const upload = screen.getByText("Déposer des fichiers");
+    expect(upload).not.toHaveStyle({ opacity: "0.5" });
+    choose("Note.pdf", "Retirer du dossier");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Retirer" }));
+    expect(upload).toHaveStyle({ opacity: "0.5" });
+    await act(async () => finish());
+    await waitFor(() => expect(upload).not.toHaveStyle({ opacity: "0.5" }));
+  });
+
+  describe("bringing the operation messages into view", () => {
+    let resize: (width: number) => void = () => {};
+    /** À chaque appel : le message alors affiché et l'élément focalisé. */
+    const seen: [string, Element | null][] = [];
+    const scroll = jest.spyOn(Element.prototype, "scrollIntoView");
+
+    beforeEach(() => {
+      seen.length = 0;
+      scroll.mockImplementation(function (this: Element, options) {
+        expect(this).toBe(status());
+        expect(options).toEqual({ block: "nearest" });
+        seen.push([this.lastChild?.textContent ?? "", document.activeElement]);
+      });
+      globalThis.ResizeObserver = class {
+        constructor(callback: ResizeObserverCallback) {
+          resize = (width) => act(() => callback([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver));
+        }
+        observe(): void {}
+        disconnect(): void {}
+      } as unknown as typeof ResizeObserver;
+    });
+    afterEach(() => {
+      delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+    });
+    afterAll(() => scroll.mockRestore());
+
+    /** Copie Note.pdf vers Finance, le focus étant dans la fenêtre quand elle se ferme. */
+    const copyNote = async (message: string): Promise<void> => {
+      choose("Note.pdf", "Copier vers");
+      const target = within(screen.getByRole("dialog")).getByRole("button", { name: "/Finance" });
+      act(() => target.focus());
+      fireEvent.click(target);
+      await waitFor(() => expect(status()).toHaveTextContent(message));
+    };
+    const follows = (a: Element, b: Element): boolean => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    it("shows them between the toolbar and the search in the narrow form, in view once the focus is back on the row", async () => {
+      jest.mocked(addEntries).mockResolvedValueOnce().mockRejectedValueOnce(new ApiError(500, "HTTP 500"));
+      await openRh();
+      resize(400);
+      expect(follows(document.querySelector(".dex-toolbar") as Element, status())).toBe(true);
+      expect(follows(status(), screen.getByRole("searchbox"))).toBe(true);
+
+      const toggle = screen.getByRole("button", { name: "Actions sur Note.pdf" });
+      await copyNote("Fichier copié vers « /Finance ».");
+      await copyNote("L'opération a échoué.");
+      expect(seen.map(([message]) => message)).toEqual(["Opération en cours…", "Fichier copié vers « /Finance ».", "Opération en cours…", "L'opération a échoué."]);
+      expect([seen[1][1], seen[3][1]]).toEqual([toggle, toggle]);
+    });
+
+    it("keeps room for a menu in the narrow form only, and only for those who have menus", async () => {
+      const minHeight = (): string => (document.querySelector(".dex-main") as HTMLElement).style.minHeight;
+      const { unmount } = render(<Explorer webUrl={WEB_URL} />);
+      await screen.findByRole("button", { name: "Nouveau dossier" });
+      await act(async () => {});
+      expect(minHeight()).toBe("");
+      resize(400);
+      expect(minHeight()).toBe("30rem");
+      unmount();
+
+      jest.mocked(canManageFiles).mockClear().mockResolvedValue(false);
+      render(<Explorer webUrl={WEB_URL} />);
+      await screen.findByRole("button", { name: /^Dossier RH/ });
+      await waitFor(() => expect(canManageFiles).toHaveBeenCalled());
+      await act(async () => {});
+      resize(400);
+      expect(minHeight()).toBe("");
+    });
+
+    it("brings the same refusal into view again when the same reading is refused twice", async () => {
+      jest.mocked(getVersions).mockRejectedValue(new ApiError(403, "HTTP 403"));
+      await openRh();
+      resize(400);
+      for (const times of [1, 2]) {
+        choose("Note.pdf", "Historique");
+        await waitFor(() => expect(seen).toHaveLength(times));
+        expect(seen[times - 1][0]).toBe("Vous n'avez pas le droit de modifier ce dossier.");
+      }
+    });
+
+    it("never moves the page for a folder or search announcement, nor in the wide form", async () => {
+      await openRh();
+      await copyNote("Fichier copié vers « /Finance ».");
+      expect(follows(document.querySelector(".dex-panes") as Element, status())).toBe(true);
+
+      resize(400);
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "note" } });
+      await waitFor(() => expect(status()).toHaveTextContent("1 fichier trouvé."));
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+      openRow("Contrats");
+      await waitFor(() => expect(status()).toHaveTextContent("Contrats : 1 sous-dossier, 0 fichier"));
+      expect(seen).toEqual([]);
+    });
+  });
+
+  it("stays busy until the folders reloaded after an operation arrive, even when that reload fails", async () => {
+    await openRh();
+    let arrive: () => void = () => {};
+    jest.mocked(listCollections).mockImplementationOnce(() => new Promise((resolve) => (arrive = () => resolve(COLLECTIONS))));
+    const list = screen.getByRole("link", { name: /^Note\.pdf/ }).closest("ul") as HTMLElement;
+
+    choose("Note.pdf", "Retirer du dossier");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Retirer" }));
+    await waitFor(() => expect(listCollections).toHaveBeenCalledTimes(2));
+    expect(removeEntries).toHaveBeenCalled();
+    expect(list).toHaveAttribute("aria-busy", "true");
+    expect(status()).toHaveTextContent("Opération en cours…");
+    expect(screen.getByRole("button", { name: "Nouveau sous-dossier" })).toBeDisabled();
+
+    await act(async () => arrive());
+    await waitFor(() => expect(status()).toHaveTextContent("Fichier retiré du dossier."));
+    expect(list).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("button", { name: "Nouveau sous-dossier" })).toBeEnabled();
+
+    // Un rechargement en échec ne laisse pas l'explorateur occupé.
+    jest.mocked(listCollections).mockRejectedValueOnce(new ApiError(500, "HTTP 500"));
+    choose("Note.pdf", "Retirer du dossier");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Retirer" }));
+    await waitFor(() => expect(status()).toHaveTextContent("Fichier retiré du dossier."));
+    expect(status()).not.toHaveTextContent("Opération en cours…");
+  });
+
+  it("stays busy until the files reload too, and no longer when another folder is opened meanwhile", async () => {
+    await openRh();
+    // Le rechargement des fichiers de RH ne répond jamais ; Finance répond.
+    jest.mocked(getCollectionFiles).mockImplementation((_url, id) => (id === "rh" ? new Promise(() => {}) : Promise.resolve({ files: [], unrecognized: 0, sampleKeys: [] })));
+    choose("Note.pdf", "Retirer du dossier");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Retirer" }));
+    await waitFor(() => expect(getCollectionFiles).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(status()).toHaveTextContent("Opération en cours…");
+    expect(screen.getByRole("button", { name: "Nouveau sous-dossier" })).toBeDisabled();
+
+    fireEvent.click(within(treeitem("Finance")).getByText("Finance"));
+    await waitFor(() => expect(status()).toHaveTextContent("Fichier retiré du dossier."));
+    expect(screen.getByRole("button", { name: "Nouveau sous-dossier" })).toBeEnabled();
+  });
+
+  it("does not stay busy after an operation in a folder without a collection, which has no files to reload", async () => {
+    jest.mocked(createFolder).mockResolvedValue(collection("paie", "/Paie"));
+    render(<Explorer webUrl={WEB_URL} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Nouveau dossier" }));
+    const dialog = screen.getByRole("dialog", { name: "Nouveau dossier" });
+    fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Paie" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Créer" }));
+    await waitFor(() => expect(status()).toHaveTextContent("Dossier « /Paie » créé."));
+    expect(screen.getByRole("button", { name: "Nouveau dossier" })).toBeEnabled();
   });
 
   it("moves, copies and removes a file, adds a version and shows its history", async () => {

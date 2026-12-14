@@ -2,15 +2,26 @@
  * Gestion depuis l'explorateur : droit de gestion, opérations (une à la fois),
  * messages dans la zone `role="status"`, barre d'outils et menus « Actions ».
  */
-import React, { HTMLAttributes, ReactElement, ReactNode, useEffect, useRef, useState } from "react";
+import React, { HTMLAttributes, ReactElement, ReactNode, RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { addEntries, canManageFiles, listCollections, removeEntries, type CollectionFile } from "../api/collections";
 import { ApiError } from "../api/http";
 import { deleteMedium, getUsage, getVersions, replaceMedium } from "../api/media";
 import { moveFile, uploadFiles } from "../operations/files";
 import { createFolder, deleteFolder, OperationError, renameFolder } from "../operations/folders";
-import { THEME } from "../platform-style";
-import { buildTree, descendants, joinPath, samePath, splitPath, type CollectionSummary, type FolderNode, type FolderTree } from "../tree";
+import { ancestorChain, THEME } from "../platform-style";
+import {
+  buildTree,
+  descendants,
+  findNode,
+  joinPath,
+  samePath,
+  splitPath,
+  validateFolderName,
+  type CollectionSummary,
+  type FolderNode,
+  type FolderTree,
+} from "../tree";
 import { ConfirmDialog, DIALOG_CSS, FolderPickerDialog, NameDialog, VersionsDialog } from "./dialogs";
 import { texts, type Texts } from "./texts";
 import type { Loaded } from "./use-explorer";
@@ -20,9 +31,11 @@ export const ACTIONS_CSS =
   `
 .dex-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px}
 .dex-menu{position:absolute;right:0;top:100%;z-index:1;min-width:14rem;margin:4px 0 0;padding:4px;list-style:none;background:#fff;border:1px solid ${THEME.divider};border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.15)}
-.dex-menu .dex-button{display:block;width:100%;border:0;text-align:left}
+.dex-menu-up{top:auto;bottom:100%;margin:0 0 4px}
+.dex-menu-left{right:auto;left:0}
+.dex-more{width:32px!important;height:32px!important;padding:0!important}
 .dex-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.dex-drop{outline:2px dashed ${THEME.link};outline-offset:2px}
+.dex-drop{outline:2px dashed ${THEME.link};outline-offset:-2px}
 `;
 
 const isForbidden = (error: unknown): boolean => error instanceof ApiError && error.status === 403;
@@ -37,6 +50,14 @@ function errorText(error: unknown, t: Texts): string {
   return t.failed;
 }
 
+/** Ce que l'explorateur fait du dossier ouvert après une opération réussie sur un dossier. */
+export type Navigation = {
+  /** Le dossier ouvert, s'il est `from` ou en dessous, passe sous `to` ; `to === null` (supprimé) : le parent de `from` s'ouvre. */
+  follow(from: string[], to: string[] | null): void;
+  /** Déplie `path` et ses parents. */
+  expand(path: string[]): void;
+};
+
 export type Manager = {
   canManage: boolean;
   busy: boolean;
@@ -45,13 +66,17 @@ export type Manager = {
   webUrl: string;
   lang?: string;
   t: Texts;
+  nav: Navigation;
   /** Arbre affiché, pour les listes de dossiers à choisir. */
   tree(): FolderTree;
   /** Arbre relu sur la plateforme : créer, renommer, déplacer partent de lui, car un PUT réécrit les droits. */
   fresh(): Promise<FolderTree>;
   show(dialog: ReactNode): void;
   close(): void;
-  /** Ferme la fenêtre, lance l'opération, affiche son message, puis recharge dossiers et fichiers, même après un échec. */
+  /**
+   * Ferme la fenêtre, affiche « Opération en cours… », lance l'opération, recharge dossiers et fichiers même après un
+   * échec, puis affiche son message ; `busy` jusqu'à l'arrivée des rechargements.
+   */
   run(task: () => Promise<ReactNode>): void;
   /** Lecture préalable à une fenêtre (usages, versions), sous `busy` comme une opération. */
   read<T>(load: () => Promise<T>, then: (value: T) => void): void;
@@ -63,6 +88,8 @@ export function useManager(
   { webUrl = "", rootPath, allowEdit, pageLanguage }: { webUrl?: string; rootPath?: string; allowEdit?: string; pageLanguage?: string },
   tree: Loaded<FolderTree>,
   files: Loaded<unknown>,
+  nav: Navigation,
+  title: RefObject<HTMLElement | null>,
 ): Manager {
   const t = texts(pageLanguage);
   const [granted, setGranted] = useState(false);
@@ -85,6 +112,28 @@ export function useManager(
     };
   }, [webUrl, allowEdit]);
 
+  // Élément focalisé avant la suite lecture, fenêtre, opération : relevé avant que `busy` ne désactive les boutons, qui perdent alors le focus.
+  const before = useRef<HTMLElement | null>(null);
+  // Racine du nœud : `document` ne verrait que l'hôte de la shadow root, qui rend `null` si le focus est hors du bloc.
+  const focused = (): HTMLElement | null =>
+    ((title.current?.getRootNode() as Document | ShadowRoot | undefined)?.activeElement ?? document.activeElement) as HTMLElement | null;
+  const remember = (): void => {
+    before.current ??= focused();
+  };
+  // Ni opération ni fenêtre : le focus perdu revient à cet élément, ou au titre du dossier ouvert s'il a disparu.
+  useEffect(() => {
+    const from = before.current;
+    if (busy || dialog || !from) {
+      return;
+    }
+    before.current = null;
+    const now = focused();
+    const lost = !now?.isConnected || now === document.body;
+    if (lost && from !== document.body) {
+      (from.isConnected && !from.matches(":disabled") ? from : title.current)?.focus();
+    }
+  }, [busy, dialog]);
+
   const current = (): FolderTree => {
     const state = latest.current;
     if (state.status !== "ready") {
@@ -94,23 +143,28 @@ export function useManager(
   };
 
   const run = async (task: () => Promise<ReactNode>): Promise<void> => {
+    remember();
     setDialog(null);
     setBusy(true);
-    setNotice(null);
+    setNotice(t.working);
+    let result: ReactNode;
     try {
-      setNotice(await task());
+      result = await task();
     } catch (error) {
-      setNotice(errorText(error, t));
-    } finally {
-      // Même après un échec : une opération interrompue a pu changer une partie des dossiers.
-      tree.reload();
-      files.reload();
-      setBusy(false);
+      result = errorText(error, t);
     }
+    // Même après un échec : une opération interrompue a pu changer une partie des dossiers. Occupé jusqu'à
+    // l'arrivée des rechargements : avant, l'ancien arbre s'afficherait (l'ancêtre d'un dossier renommé) avec des commandes actives.
+    await Promise.all([tree.reload(), files.reload()]);
+    setNotice(result);
+    setBusy(false);
   };
 
   // Sans `busy`, une lecture lente ouvrirait sa fenêtre par-dessus une autre, ouverte entre-temps.
   const read = async <T,>(load: () => Promise<T>, then: (value: T) => void): Promise<void> => {
+    remember();
+    // Le message d'avant s'efface : le même refus deux fois de suite est de nouveau annoncé et amené à l'écran.
+    setNotice(null);
     setBusy(true);
     try {
       then(await load());
@@ -128,13 +182,14 @@ export function useManager(
     void run(async () => {
       const report = await renameFolder(webUrl, await fresh(), from, to);
       if (!report.failed) {
+        nav.follow(from, to);
         return t.renamed(report.done);
       }
       return (
         <>
           {t.renameStopped(report.done, report.done + 1 + report.skipped, joinPath(splitPath(report.failed.name)))}
           {isForbidden(report.failed.error) && ` ${t.forbidden}`}{" "}
-          <button type="button" className="dex-button" onClick={() => rename(from, to)}>
+          <button type="button" className="dex-btn" onClick={() => rename(from, to)}>
             {t.retry}
           </button>
         </>
@@ -166,10 +221,14 @@ export function useManager(
     webUrl,
     lang: pageLanguage,
     t,
+    nav,
     tree: current,
     fresh,
     // Une clé par fenêtre : React en monte une neuve au lieu de relabelliser celle d'avant (et son bouton de confirmation).
-    show: (shown) => setDialog(<React.Fragment key={++dialogs.current}>{shown}</React.Fragment>),
+    show: (shown) => {
+      remember();
+      setDialog(<React.Fragment key={++dialogs.current}>{shown}</React.Fragment>);
+    },
     close: () => setDialog(null),
     run,
     read,
@@ -178,33 +237,100 @@ export function useManager(
   };
 }
 
-/** Bouton « Actions » qui déplie ses commandes ; une commande choisie replie le menu et rend le focus au bouton. */
-function ActionMenu({ m, name, items }: { m: Manager; name: string; items: [string, () => void][] }): ReactElement {
+/**
+ * Bouton qui déplie ses commandes ; une commande choisie replie le menu et rend le focus au bouton.
+ * `label` : contenu visible ; `name` : nom accessible complet.
+ */
+function ActionMenu({ m, label, name, items, compact }: { m: Manager; label: ReactNode; name: string; items: [string, () => void][]; compact?: boolean }): ReactElement {
   const [open, setOpen] = useState(false);
+  const [up, setUp] = useState(false);
+  // Aligné à gauche du bouton, décalé d'autant de pixels ; `undefined` : aligné à droite.
+  const [shift, setShift] = useState<number>();
+  const box = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const shut = (): void => {
     setOpen(false);
     toggle.current?.focus();
   };
+  // Un clic hors du menu le ferme, même hors du bloc : vu de `document`, seul `composedPath()` montre l'intérieur de la shadow root.
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const away = (e: Event): void => {
+      if (!e.composedPath().includes(box.current as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  // Vers le haut quand la place manque dessous et que c'est mieux dessus ; à gauche quand elle manque à gauche.
+  useLayoutEffect(() => {
+    if (!open || !toggle.current || !list.current) {
+      return;
+    }
+    // Place disponible : le bloc, moins ce que coupe chaque ancêtre, même hors de la shadow root (Staffbase enveloppe le
+    // bloc d'un `overflow:hidden` exactement à sa hauteur). En hauteur, la fenêtre compte à part : la page défile.
+    const area = { top: -Infinity, bottom: Infinity, left: 0, right: window.innerWidth };
+    for (const el of ancestorChain(toggle.current, Infinity)) {
+      if (el.matches(".dex") || /auto|scroll|hidden|clip/.test(getComputedStyle(el).overflowY)) {
+        const rect = el.getBoundingClientRect();
+        area.top = Math.max(area.top, rect.top);
+        area.bottom = Math.min(area.bottom, rect.bottom);
+        area.left = Math.max(area.left, rect.left);
+        // Sans la barre de défilement.
+        area.right = Math.min(area.right, rect.left + el.clientWidth);
+      }
+    }
+    const button = toggle.current.getBoundingClientRect();
+    const menu = list.current.getBoundingClientRect();
+    // 4 px : la marge entre le bouton et le menu.
+    const need = menu.height + 4;
+    const above = button.top - area.top;
+    const below = area.bottom - button.bottom;
+    const seenAbove = Math.min(above, button.top);
+    const seenBelow = Math.min(below, window.innerHeight - button.bottom);
+    // Le côté où les ancêtres coupent le moins le menu (défiler n'y changerait rien) ; à égalité, le plus visible.
+    const gain = Math.min(above, need) - Math.min(below, need) || seenAbove - seenBelow;
+    setUp(seenBelow < need && gain > 0);
+    // Depuis le bouton, pas depuis la place actuelle du menu, qui dépend de l'ouverture d'avant.
+    const start = Math.max(area.left, Math.min(button.left, area.right - menu.width));
+    setShift(button.right - menu.width < area.left ? start - button.left : undefined);
+  }, [open]);
   return (
-    <div style={{ position: "relative", flex: "0 0 auto" }} onKeyDown={(e) => e.key === "Escape" && open && shut()}>
-      <button ref={toggle} type="button" className="dex-button" aria-expanded={open} aria-label={m.t.actionsFor(name)} disabled={m.busy} onClick={() => setOpen(!open)}>
-        {m.t.actions}
+    <div
+      ref={box}
+      style={{ position: "relative", flex: "0 0 auto" }}
+      onKeyDown={(e) => e.key === "Escape" && open && shut()}
+      onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node) && setOpen(false)}
+    >
+      <button
+        ref={toggle}
+        type="button"
+        className={compact ? "dex-btn dex-more" : "dex-btn"}
+        aria-expanded={open}
+        aria-label={name}
+        disabled={m.busy}
+        onClick={() => setOpen(!open)}
+      >
+        {label}
       </button>
       {open && (
-        <ul className="dex-menu">
-          {items.map(([label, action]) => (
-            <li key={label}>
+        <ul ref={list} className={`dex-menu${up ? " dex-menu-up" : ""}${shift === undefined ? "" : " dex-menu-left"}`} style={{ marginLeft: shift }}>
+          {items.map(([item, action]) => (
+            <li key={item}>
               <button
                 type="button"
-                className="dex-button"
+                className="dex-btn"
                 disabled={m.busy}
                 onClick={() => {
                   shut();
                   action();
                 }}
               >
-                {label}
+                {item}
               </button>
             </li>
           ))}
@@ -214,20 +340,41 @@ function ActionMenu({ m, name, items }: { m: Manager; name: string; items: [stri
   );
 }
 
-/** « Nouveau dossier » (aussi à la racine sans collection), « Déposer des fichiers », lien vers les droits dans Studio. */
+/**
+ * Erreur de saisie d'un nom sous `parent` : nom invalide, ou porté par un frère dans l'arbre affiché ; `self` : nom
+ * actuel du dossier renommé. Créer peut donner une collection à un frère qui n'en a pas ; renommer fusionnerait les deux.
+ */
+const nameError =
+  (m: Manager, parent: string[], self?: string) =>
+  (name: string): string | null => {
+    const trimmed = name.trim();
+    const invalid = validateFolderName(trimmed, parent);
+    if (invalid) {
+      return m.t.invalidName[invalid];
+    }
+    return trimmed !== self && findNode(m.tree(), parent)?.children.some((c) => c.name === trimmed && (c.collection || self !== undefined)) ? m.t.reasons.exists : null;
+  };
+
+/**
+ * Barre du dossier ouvert : « Déposer des fichiers », « Nouveau sous-dossier » (« Nouveau dossier » à la racine
+ * sans collection), menu « Dossier » (sauf à la racine de l'explorateur, réglage de la page), lien vers Studio.
+ */
 export function Toolbar({ m, node, isRoot }: { m: Manager; node: FolderNode; isRoot: boolean }): ReactElement {
   const { t } = m;
   const folder = node.collection;
+  const newLabel = folder ? t.newSubfolder : t.newFolder;
   const create = (): void =>
     m.show(
       <NameDialog
         lang={m.lang}
-        title={t.newFolder}
+        title={newLabel}
         confirmLabel={t.create}
+        validate={nameError(m, node.path)}
         onCancel={m.close}
         onSubmit={(name) =>
           m.run(async () => {
             await createFolder(m.webUrl, await m.fresh(), node, name);
+            m.nav.expand(node.path);
             return t.created(joinPath([...node.path, name.trim()]));
           })
         }
@@ -241,17 +388,18 @@ export function Toolbar({ m, node, isRoot }: { m: Manager; node: FolderNode; isR
   };
   return (
     <div className="dex-toolbar">
-      {(folder || isRoot) && (
-        <button type="button" className="dex-button" disabled={m.busy} onClick={create}>
-          {t.newFolder}
-        </button>
-      )}
       {folder && (
-        <label className="dex-button">
+        <label className="dex-btn">
           {t.upload}
           <input type="file" multiple className="dex-hidden" disabled={m.busy} onChange={choose} />
         </label>
       )}
+      {(folder || isRoot) && (
+        <button type="button" className="dex-btn" disabled={m.busy} onClick={create}>
+          {newLabel}
+        </button>
+      )}
+      {folder && !isRoot && <FolderActions m={m} node={node} />}
       <a href={`${m.webUrl.replace(/\/+$/, "")}/studio/filemanager/collections`} target="_blank" rel="noopener noreferrer" style={{ color: THEME.link }}>
         {t.studioRights}
       </a>
@@ -259,8 +407,8 @@ export function Toolbar({ m, node, isRoot }: { m: Manager; node: FolderNode; isR
   );
 }
 
-/** Renommer, déplacer, supprimer un sous-dossier muni d'une collection. */
-export function FolderActions({ m, node }: { m: Manager; node: FolderNode }): ReactElement {
+/** Menu « Dossier » : renommer, déplacer, supprimer le dossier ouvert, muni d'une collection. */
+function FolderActions({ m, node }: { m: Manager; node: FolderNode }): ReactElement {
   const { t, lang } = m;
   const parent = node.path.slice(0, -1);
   const rename = (): void =>
@@ -270,6 +418,7 @@ export function FolderActions({ m, node }: { m: Manager; node: FolderNode }): Re
         title={t.renameTitle(node.name)}
         confirmLabel={t.rename}
         initial={node.name}
+        validate={nameError(m, parent, node.name)}
         onCancel={m.close}
         onSubmit={(name) => (name.trim() === node.name ? m.close() : m.rename(node.path, [...parent, name.trim()]))}
       />,
@@ -295,13 +444,24 @@ export function FolderActions({ m, node }: { m: Manager; node: FolderNode }): Re
         title={t.deleteFolderTitle(node.name)}
         confirmLabel={t.delete}
         onCancel={m.close}
-        onConfirm={() => m.run(() => deleteFolder(m.webUrl, node).then(() => t.folderDeleted))}
+        onConfirm={() =>
+          m.run(async () => {
+            await deleteFolder(m.webUrl, node);
+            m.nav.follow(node.path, null);
+            return t.folderDeleted;
+          })
+        }
       />,
     );
   return (
     <ActionMenu
       m={m}
-      name={node.name}
+      label={
+        <span>
+          {t.folderMenu} <span aria-hidden="true">▾</span>
+        </span>
+      }
+      name={t.folderActionsFor(node.name)}
       items={[
         [t.rename, rename],
         [t.move, move],
@@ -402,7 +562,9 @@ export function FileActions({ m, file, folder }: { m: Manager; file: CollectionF
   return (
     <ActionMenu
       m={m}
-      name={file.name}
+      compact
+      label={<span aria-hidden="true">⋯</span>}
+      name={t.actionsFor(file.name)}
       items={[
         [
           t.move,
@@ -420,25 +582,38 @@ export function FileActions({ m, file, folder }: { m: Manager; file: CollectionF
   );
 }
 
-/** Dépôt par glisser-déposer sur la liste ; `folder === null` : pas de zone. */
+/**
+ * Dépôt par glisser-déposer sur le volet du dossier ouvert ; inactif si `folder === null` ou pendant une opération :
+ * le fichier est alors refusé, pour que le navigateur ne l'ouvre pas à la place de la page.
+ */
 export function useDropZone(m: Manager, folder: CollectionSummary | null): HTMLAttributes<HTMLElement> {
   const [over, setOver] = useState(false);
-  if (!folder) {
-    return {};
-  }
+  const target = m.busy ? null : folder;
   return {
-    className: over ? "dex-drop" : undefined,
-    style: { minHeight: "3em" },
+    className: over && target ? "dex-main dex-drop" : "dex-main",
     onDragOver: (e) => {
+      // Du texte glissé vers la recherche reste l'affaire du navigateur.
+      if (!e.dataTransfer.types.includes("Files")) {
+        return;
+      }
       e.preventDefault();
-      setOver(true);
+      if (target) {
+        setOver(true);
+      } else {
+        e.dataTransfer.dropEffect = "none";
+      }
     },
-    onDragLeave: () => setOver(false),
+    // Le passage d'un élément du volet à l'autre n'est pas une sortie.
+    onDragLeave: (e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false),
     onDrop: (e) => {
-      e.preventDefault();
       setOver(false);
-      if (!m.busy) {
-        m.upload(folder, Array.from(e.dataTransfer.files));
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length === 0) {
+        return;
+      }
+      e.preventDefault();
+      if (target) {
+        m.upload(target, files);
       }
     },
   };

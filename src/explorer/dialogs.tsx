@@ -1,7 +1,7 @@
 /**
  * Fenêtres de gestion sur `<dialog>` natif ouvert par `showModal()` : modales,
- * titrées (`aria-labelledby`), fermées par Échap (événement `close`), et le
- * focus revient à l'élément qui les a ouvertes.
+ * titrées (`aria-labelledby`), fermées par Échap (événement `close`). Le retour
+ * du focus à l'élément qui les a ouvertes est fait par `useManager`.
  */
 import React, { ReactElement, ReactNode, useEffect, useId, useRef, useState } from "react";
 
@@ -11,36 +11,21 @@ import { joinPath, type FolderNode } from "../tree";
 import { isEnglish, texts } from "./texts";
 
 export const DIALOG_CSS = `
-.dex-button{padding:6px 12px;border:1px solid ${THEME.divider};border-radius:6px;background:none;font:inherit;color:inherit;cursor:pointer}
-.dex-button:hover{background:${THEME.hover}}
-.dex-button:disabled{opacity:.5;cursor:default}
-.dex-button:focus-visible,.dex-button:has(:focus-visible){outline:2px solid ${THEME.link};outline-offset:1px}
-.dex-primary,.dex-primary:hover{background:${THEME.link};border-color:transparent;color:#fff}
-.dex-danger,.dex-danger:hover{background:#A32D2D;border-color:transparent;color:#fff}
 .dex-dialog{box-sizing:border-box;width:min(30rem,calc(100% - 32px));padding:16px 20px;border:0;border-radius:8px;background:#fff;color:inherit;font:inherit}
 .dex-dialog::backdrop{background:rgba(0,0,0,.4)}
 .dex-dialog h2{margin:0 0 12px;font-size:1.1em}
 .dex-dialog label{display:block;margin:0 0 12px}
 .dex-dialog input:not([type=file]){display:block;box-sizing:border-box;width:100%;margin-top:4px;padding:6px 8px;border:1px solid ${THEME.muted};border-radius:6px;font:inherit;color:inherit}
+.dex-error{margin:-8px 0 12px;color:#A32D2D}
 .dex-list{max-height:50vh;margin:0;padding:0;overflow:auto;list-style:none}
 .dex-list li{padding:2px 0}
-.dex-list .dex-button{display:block;width:100%;text-align:left}
 .dex-buttons{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 `;
 
 function Modal({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }): ReactElement {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) {
-      return;
-    }
-    // Racine du nœud et non `document` : dans la shadow root du bloc, document.activeElement serait l'hôte.
-    const opener = (dialog.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null;
-    dialog.showModal();
-    return () => opener?.focus();
-  }, []);
+  useEffect(() => ref.current?.showModal(), []);
   return (
     <dialog ref={ref} className="dex-dialog" aria-labelledby={titleId} onClose={onClose}>
       <h2 id={titleId}>{title}</h2>
@@ -70,10 +55,10 @@ export const ConfirmDialog = ({ title, confirmLabel, destructive, lang, onConfir
     >
       {children}
       <div className="dex-buttons">
-        <button type="button" className="dex-button" onClick={onCancel}>
+        <button type="button" className="dex-btn" onClick={onCancel}>
           {texts(lang).cancel}
         </button>
-        <button type="submit" className={`dex-button ${destructive ? "dex-danger" : "dex-primary"}`}>
+        <button type="submit" className={`dex-btn ${destructive ? "dex-danger" : "dex-primary"}`}>
           {confirmLabel}
         </button>
       </div>
@@ -81,19 +66,45 @@ export const ConfirmDialog = ({ title, confirmLabel, destructive, lang, onConfir
   </Modal>
 );
 
-/** Saisie d'un nom de dossier. */
+/** Saisie d'un nom de dossier ; `validate` rend l'erreur à afficher sous le champ, qui garde alors saisie et focus. */
 export function NameDialog({
   initial = "",
   onSubmit,
+  validate,
   ...props
-}: Omit<ConfirmProps, "onConfirm" | "destructive" | "children"> & { initial?: string; onSubmit(name: string): void }): ReactElement {
+}: Omit<ConfirmProps, "onConfirm" | "destructive" | "children"> & { initial?: string; validate?(name: string): string | null; onSubmit(name: string): void }): ReactElement {
   const [name, setName] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const errorId = useId();
+  const confirm = (): void => {
+    const found = validate?.(name) ?? null;
+    setError(found);
+    if (found) {
+      input.current?.focus();
+    } else {
+      onSubmit(name);
+    }
+  };
   return (
-    <ConfirmDialog {...props} onConfirm={() => onSubmit(name)}>
+    <ConfirmDialog {...props} onConfirm={confirm}>
       <label>
         {texts(props.lang).folderName}
-        <input value={name} onChange={(e) => setName(e.target.value)} required />
+        <input
+          ref={input}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          // Pas `required` : la bulle du navigateur passerait avant `validate`.
+          aria-required
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+        />
       </label>
+      {error && (
+        <p id={errorId} role="alert" className="dex-error">
+          {error}
+        </p>
+      )}
     </ConfirmDialog>
   );
 }
@@ -118,14 +129,14 @@ export function FolderPickerDialog({
       <ul className="dex-list">
         {folders.map((folder) => (
           <li key={joinPath(folder.path)}>
-            <button type="button" className="dex-button" onClick={() => onPick(folder)}>
+            <button type="button" className="dex-btn" onClick={() => onPick(folder)}>
               {folder.path.length > 0 ? joinPath(folder.path) : t.allFolders}
             </button>
           </li>
         ))}
       </ul>
       <div className="dex-buttons">
-        <button type="button" className="dex-button" onClick={onCancel}>
+        <button type="button" className="dex-btn" onClick={onCancel}>
           {t.cancel}
         </button>
       </div>
@@ -153,7 +164,7 @@ export function VersionsDialog({ title, versions, lang, onClose }: { title: stri
         ))}
       </ol>
       <div className="dex-buttons">
-        <button type="button" className="dex-button" onClick={onClose}>
+        <button type="button" className="dex-btn" onClick={onClose}>
           {t.close}
         </button>
       </div>

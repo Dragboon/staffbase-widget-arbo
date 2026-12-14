@@ -2,6 +2,10 @@
 
 export const isEnglish = (lang?: string): boolean => (lang ?? "").toLowerCase().startsWith("en");
 
+// En français, 0 et 1 sont au singulier ; en anglais, seul 1.
+const fr = (n: number, word: string): string => `${n} ${word}${n > 1 ? "s" : ""}`;
+const en = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 const TEXTS = {
   fr: {
     loading: "Chargement…",
@@ -9,17 +13,29 @@ const TEXTS = {
     empty: "Ce dossier est vide.",
     noResult: "Aucun fichier trouvé.",
     allFolders: "Tous les dossiers",
+    folders: "Dossiers",
+    // Préfixe masqué des lignes de sous-dossier.
+    folder: "Dossier",
+    chooseFolder: (path: string) => `Changer de dossier, dossier ouvert : ${path}`,
     breadcrumb: "Fil d'Ariane",
     search: "Rechercher un fichier dans ce dossier",
     // En français, 0 et 1 sont au singulier.
     files: (n: number) => (n > 1 ? `${n} fichiers` : `${n} fichier`),
     download: (name: string) => `Télécharger ${name}`,
+    newTab: "(nouvel onglet)",
+    // Annonces de la zone de message : contenu du dossier ouvert, ou nombre de résultats d'une recherche.
+    summary: (name: string, folders: number, files: number) => `${name} : ${fr(folders, "sous-dossier")}, ${fr(files, "fichier")}`,
+    found: (n: number) => `${fr(n, "fichier")} ${n > 1 ? "trouvés" : "trouvé"}.`,
+    working: "Opération en cours…",
     // Gestion
     newFolder: "Nouveau dossier",
+    newSubfolder: "Nouveau sous-dossier",
     upload: "Déposer des fichiers",
     studioRights: "Gérer les droits dans Studio",
-    actions: "Actions",
     actionsFor: (name: string) => `Actions sur ${name}`,
+    folderMenu: "Dossier",
+    // Le nom accessible commence par le libellé visible du bouton.
+    folderActionsFor: (name: string) => `Dossier « ${name} » : actions`,
     rename: "Renommer",
     move: "Déplacer",
     delete: "Supprimer",
@@ -86,15 +102,24 @@ const TEXTS = {
     empty: "This folder is empty.",
     noResult: "No files found.",
     allFolders: "All folders",
+    folders: "Folders",
+    folder: "Folder",
+    chooseFolder: (path: string) => `Change folder, open folder: ${path}`,
     breadcrumb: "Breadcrumb",
     search: "Search files in this folder",
     files: (n: number) => (n === 1 ? "1 file" : `${n} files`),
     download: (name: string) => `Download ${name}`,
+    newTab: "(new tab)",
+    summary: (name: string, folders: number, files: number) => `${name}: ${en(folders, "subfolder")}, ${en(files, "file")}`,
+    found: (n: number) => `${en(n, "file")} found.`,
+    working: "Working…",
     newFolder: "New folder",
+    newSubfolder: "New subfolder",
     upload: "Upload files",
     studioRights: "Manage rights in Studio",
-    actions: "Actions",
     actionsFor: (name: string) => `Actions for ${name}`,
+    folderMenu: "Folder",
+    folderActionsFor: (name: string) => `Folder “${name}”: actions`,
     rename: "Rename",
     move: "Move",
     delete: "Delete",

@@ -1,5 +1,5 @@
 /** Chargements de l'explorateur : arbre des dossiers, fichiers du dossier courant, fichiers pour la recherche. */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getCollectionFiles, listCollections, type CollectionFile } from "../api/collections";
 import { ApiError } from "../api/http";
@@ -7,7 +7,8 @@ import { buildTree, descendants, splitPath, type CollectionSummary, type FolderN
 
 export type LoadState<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; httpStatus: number | null };
 
-export type Loaded<T> = LoadState<T> & { reload(): void };
+/** `reload()` se résout à l'arrivée du chargement qu'il lance, réussi ou non. */
+export type Loaded<T> = LoadState<T> & { reload(): Promise<void> };
 
 const LOADING = { status: "loading" } as const;
 
@@ -19,24 +20,42 @@ const LOADING = { status: "loading" } as const;
 function useLoad<T>(key: unknown, load: ((signal: AbortSignal) => Promise<T>) | null): Loaded<T> {
   const [loaded, setLoaded] = useState<{ key: unknown; state: LoadState<T> } | null>(null);
   const [version, setVersion] = useState(0);
+  // Attentes des `reload()` : chaque chargement prend celles d'avant son départ et les libère à son arrivée.
+  const waiting = useRef<(() => void)[]>([]);
   useEffect(() => {
+    const mine = waiting.current;
+    waiting.current = [];
+    const release = (): void => mine.splice(0).forEach((resolve) => resolve());
     if (!load) {
+      release();
       return;
     }
     const controller = new AbortController();
     const settle = (state: LoadState<T>): void => {
       if (!controller.signal.aborted) {
         setLoaded({ key, state });
+        release();
       }
     };
     load(controller.signal).then(
       (data) => settle({ status: "ready", data }),
       (error: unknown) => settle({ status: "error", httpStatus: error instanceof ApiError ? error.status : null }),
     );
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      // Abandonné (clé changée) : le chargement suivant libère ses attentes.
+      waiting.current.push(...mine);
+    };
     // `load` change à chaque rendu ; `key` porte toutes ses entrées.
   }, [key, version]);
-  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  const reload = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        waiting.current.push(resolve);
+        setVersion((v) => v + 1);
+      }),
+    [],
+  );
   return { ...(loaded && loaded.key === key ? loaded.state : LOADING), reload };
 }
 
