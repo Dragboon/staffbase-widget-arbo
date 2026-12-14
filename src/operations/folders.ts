@@ -1,3 +1,4 @@
+import { getIdentity } from "../api/accessors";
 import { createCollection, deleteCollection, getCollectionFiles, updateCollection } from "../api/collections";
 import {
   findNode,
@@ -42,9 +43,11 @@ export async function createFolder(
     if (!node) break;
     source = node.collection;
   }
+  // Sous un parent sans collection visible, peut-être restreint, le dossier reste réservé à son créateur.
+  const readers = parent.path.length === 0 ? [(await getIdentity(webUrl)).everyoneId] : [];
   return createCollection(webUrl, {
     name: joinPath(target),
-    accessorIds: source?.accessorIds ?? [],
+    accessorIds: source?.accessorIds ?? readers,
     adminIds: source?.adminIds ?? [],
   });
 }

@@ -1,8 +1,10 @@
 import { ApiError } from "../api/http";
+import { getIdentity } from "../api/accessors";
 import { createCollection, deleteCollection, getCollectionFiles, updateCollection } from "../api/collections";
 import { buildTree, findNode, type CollectionSummary } from "../tree";
 import { createFolder, deleteFolder, OperationError, renameFolder } from "./folders";
 
+jest.mock("../api/accessors");
 jest.mock("../api/collections");
 
 const W = "https://w.example";
@@ -18,6 +20,7 @@ const create = createCollection as jest.Mock;
 const update = updateCollection as jest.Mock;
 const remove = deleteCollection as jest.Mock;
 const files = getCollectionFiles as jest.Mock;
+const identity = getIdentity as jest.Mock;
 const reason = async (p: Promise<unknown>) => p.then(() => null, (e: OperationError) => e);
 
 beforeEach(() => jest.resetAllMocks());
@@ -49,11 +52,28 @@ describe("createFolder", () => {
     expect(create).toHaveBeenCalledWith(W, { name: "/RH/A/Z", accessorIds: ["g1"], adminIds: ["g2"] });
   });
 
-  it("sans ancêtre avec collection : droits vides", async () => {
+  it("à la racine : lisible par tous, géré par le seul créateur (ajouté par la plateforme)", async () => {
     const t = buildTree([], []);
+    identity.mockResolvedValue({ userId: "moi", everyoneId: "plateforme" });
     create.mockResolvedValue(col("n", "/A"));
     await createFolder(W, t, t.root, "A");
-    expect(create).toHaveBeenCalledWith(W, { name: "/A", accessorIds: [], adminIds: [] });
+    expect(create).toHaveBeenCalledWith(W, { name: "/A", accessorIds: ["plateforme"], adminIds: [] });
+  });
+
+  it("à la racine, sans identifiant de plateforme : rien n'est créé", async () => {
+    const t = buildTree([], []);
+    const err = new ApiError(502, "no");
+    identity.mockRejectedValue(err);
+    expect(await reason(createFolder(W, t, t.root, "A"))).toBe(err);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("sous un parent sans collection visible, peut-être restreint : droits vides", async () => {
+    const t = buildTree([col("c", "/RH/Contrats", { accessorIds: ["g1"] })], []);
+    create.mockResolvedValue(col("n", "/RH/Paie"));
+    await createFolder(W, t, findNode(t, ["RH"])!, "Paie");
+    expect(create).toHaveBeenCalledWith(W, { name: "/RH/Paie", accessorIds: [], adminIds: [] });
+    expect(identity).not.toHaveBeenCalled();
   });
 });
 

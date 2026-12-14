@@ -2,17 +2,21 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { Explorer } from "./explorer";
+import { searchAccessors, type Accessor } from "../api/accessors";
 import { addEntries, canManageFiles, getCollectionFiles, listCollections, removeEntries, updateCollection, type CollectionFile } from "../api/collections";
 import { ApiError } from "../api/http";
 import { deleteMedium, getUsage, getVersions, replaceMedium } from "../api/media";
 import { moveFile, uploadFiles, type UploadReport } from "../operations/files";
 import { createFolder, deleteFolder, OperationError, renameFolder } from "../operations/folders";
+import { readRights, saveRights } from "../operations/rights";
 import type { CollectionSummary } from "../tree";
 import { expectNeutralButtons } from "../../test/neutral-buttons";
 
+jest.mock("../api/accessors");
 jest.mock("../api/collections");
 jest.mock("../api/media");
 jest.mock("../operations/files");
+jest.mock("../operations/rights");
 // OperationError réel : le composant le reconnaît par `instanceof` et lit `reason`.
 jest.mock("../operations/folders", () => ({
   ...jest.requireActual("../operations/folders"),
@@ -437,7 +441,7 @@ describe("Management from the explorer", () => {
     expect(within(screen.getByRole("button", { name: /^Dossier Contrats/ }).closest("li") as HTMLElement).getAllByRole("button")).toHaveLength(1);
     const menu = screen.getByRole("button", { name: "Dossier « RH » : actions" });
     fireEvent.click(menu);
-    expect(labels(menu.parentElement as HTMLElement)).toEqual(["Dossier ▾", "Renommer", "Déplacer", "Supprimer"]);
+    expect(labels(menu.parentElement as HTMLElement)).toEqual(["Dossier ▾", "Renommer", "Déplacer", "Gérer les droits", "Supprimer"]);
     expect(within(menu).getByText("▾")).toHaveAttribute("aria-hidden", "true");
     expectNeutralButtons(screen.getByTestId("document-explorer"));
     first.unmount();
@@ -454,7 +458,92 @@ describe("Management from the explorer", () => {
     jest.mocked(listCollections).mockResolvedValue(COLLECTIONS);
     render(<Explorer webUrl={WEB_URL} rootPath="/RH" />);
     await screen.findByRole("button", { name: "Nouveau sous-dossier" });
-    expect(commands()).toEqual(["Déposer des fichiers", "Nouveau sous-dossier", "Studio"]);
+    expect(commands()).toEqual(["Déposer des fichiers", "Nouveau sous-dossier", "Dossier", "Studio"]);
+    const rootMenu = screen.getByRole("button", { name: "Dossier « RH » : actions" });
+    fireEvent.click(rootMenu);
+    expect(labels(rootMenu.parentElement as HTMLElement)).toEqual(["Dossier ▾", "Gérer les droits"]);
+  });
+
+  describe("folder rights", () => {
+    const person = (id: string, title: string, group = false): Accessor => ({ id, title, group });
+    const PY = person("py", "Pierre-Yves");
+    const MANAGERS = person("g1", "Managers", true);
+    const dialog = (): HTMLElement => screen.getByRole("dialog", { name: "Droits de « RH »" });
+    const group = (name: string) => within(within(dialog()).getByRole("group", { name }));
+
+    async function openRights(view = [PY]): Promise<void> {
+      jest.mocked(readRights).mockResolvedValue({ view: { mode: "selected", people: view }, manage: { mode: "none", people: [] } });
+      await openRh();
+      chooseOnFolder("RH", "Gérer les droits");
+      await screen.findByRole("dialog", { name: "Droits de « RH »" });
+    }
+
+    it("shows the rights read again on the platform, like Studio, and saves the new ones", async () => {
+      jest.mocked(saveRights).mockResolvedValue();
+      await openRights();
+      expect(readRights).toHaveBeenCalledWith(WEB_URL, "rh");
+      expect(group("Vue").getByRole("radio", { name: "Utilisateurs ou groupes sélectionnés" })).toBeChecked();
+      expect(group("Gérer").getByRole("radio", { name: "Aucun" })).toBeChecked();
+      expect(group("Gérer").queryByRole("searchbox")).toBeNull();
+      expectNeutralButtons(dialog());
+
+      fireEvent.click(group("Vue").getByRole("radio", { name: "Tous les utilisateurs" }));
+      expect(group("Vue").queryByText("Pierre-Yves")).toBeNull();
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Enregistrer" }));
+      await waitFor(() => expect(status()).toHaveTextContent("Droits enregistrés."));
+      expect(saveRights).toHaveBeenCalledWith(WEB_URL, "rh", { view: { mode: "all", people: [PY] }, manage: { mode: "none", people: [] } });
+    });
+
+    it("finds people and groups by name, adds and removes them", async () => {
+      jest.mocked(searchAccessors).mockResolvedValue([PY, MANAGERS]);
+      jest.mocked(saveRights).mockResolvedValue();
+      await openRights();
+      const search = group("Vue").getByRole("searchbox", { name: "Ajouter un utilisateur ou un groupe" });
+      fireEvent.change(search, { target: { value: " man " } });
+      // Déjà choisi : Pierre-Yves n'est pas reproposé.
+      fireEvent.click(await group("Vue").findByRole("button", { name: "Managers groupe" }));
+      expect(searchAccessors).toHaveBeenCalledWith(WEB_URL, "man", expect.any(AbortSignal));
+      expect(search).toHaveValue("");
+      expect(search).toHaveFocus();
+      fireEvent.click(group("Vue").getByRole("button", { name: "Retirer Pierre-Yves" }));
+      expect(search).toHaveFocus();
+      // Entrée dans la recherche n'enregistre pas la fenêtre.
+      expect(fireEvent.keyDown(search, { key: "Enter" })).toBe(false);
+
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Enregistrer" }));
+      await waitFor(() => expect(saveRights).toHaveBeenCalledWith(WEB_URL, "rh", expect.objectContaining({ view: { mode: "selected", people: [MANAGERS] } })));
+    });
+
+    it("says when nobody is found, when the search fails, and names an unknown reader", async () => {
+      await openRights([person("parti", "")]);
+      expect(group("Vue").getByText("Utilisateur ou groupe inconnu")).toBeInTheDocument();
+      const search = group("Vue").getByRole("searchbox");
+      jest.mocked(searchAccessors).mockResolvedValueOnce([]);
+      fireEvent.change(search, { target: { value: "zzz" } });
+      await waitFor(() => expect(group("Vue").getByRole("status")).toHaveTextContent("Aucun résultat."));
+      jest.mocked(searchAccessors).mockRejectedValueOnce(new ApiError(500, "no"));
+      fireEvent.change(search, { target: { value: "zz" } });
+      await waitFor(() => expect(group("Vue").getByRole("status")).toHaveTextContent("L'opération a échoué."));
+    });
+
+    it("refuses an empty selection, as Studio does", async () => {
+      await openRights();
+      fireEvent.click(group("Vue").getByRole("button", { name: "Retirer Pierre-Yves" }));
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Enregistrer" }));
+      expect(within(dialog()).getByRole("alert")).toHaveTextContent("Sélectionnez au moins un utilisateur ou un groupe.");
+      expect(saveRights).not.toHaveBeenCalled();
+    });
+
+    it("explains a refusal (403) when reading or saving", async () => {
+      jest.mocked(saveRights).mockRejectedValue(new ApiError(403, "no"));
+      await openRights();
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Enregistrer" }));
+      await waitFor(() => expect(status()).toHaveTextContent("Vous n'avez pas le droit de modifier ce dossier."));
+      jest.mocked(readRights).mockRejectedValue(new ApiError(403, "no"));
+      chooseOnFolder("RH", "Gérer les droits");
+      await waitFor(() => expect(status()).toHaveTextContent("Vous n'avez pas le droit de modifier ce dossier."));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 
   describe("right click on a folder", () => {
@@ -468,7 +557,7 @@ describe("Management from the explorer", () => {
       for (const [target, name] of [[label("Finance"), "Finance"], [row("Contrats"), "Contrats"]] as const) {
         // `false` : le menu du navigateur ne s'ouvre pas par-dessus.
         expect(fireEvent.contextMenu(target, { clientX: 20, clientY: 30 })).toBe(false);
-        expect(labels(menu(name))).toEqual(["Nouveau sous-dossier", "Renommer", "Déplacer", "Supprimer"]);
+        expect(labels(menu(name))).toEqual(["Nouveau sous-dossier", "Renommer", "Déplacer", "Gérer les droits", "Supprimer"]);
         expect(menu(name)).toHaveStyle({ left: "20px", top: "30px" });
         expectNeutralButtons(menu(name));
         fireEvent(menu(name), new Event("close"));

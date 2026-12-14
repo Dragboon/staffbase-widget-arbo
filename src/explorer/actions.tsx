@@ -4,11 +4,13 @@
  */
 import React, { HTMLAttributes, MouseEvent, ReactElement, ReactNode, RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { searchAccessors } from "../api/accessors";
 import { addEntries, canManageFiles, listCollections, removeEntries, type CollectionFile } from "../api/collections";
 import { ApiError } from "../api/http";
 import { deleteMedium, getUsage, getVersions, replaceMedium } from "../api/media";
 import { moveFile, uploadFiles } from "../operations/files";
 import { createFolder, deleteFolder, OperationError, renameFolder } from "../operations/folders";
+import { readRights, saveRights } from "../operations/rights";
 import { ancestorChain, THEME } from "../platform-style";
 import {
   buildTree,
@@ -23,11 +25,13 @@ import {
   type FolderTree,
 } from "../tree";
 import { ConfirmDialog, ContextMenu, DIALOG_CSS, FolderPickerDialog, NameDialog, VersionsDialog, type Command } from "./dialogs";
+import { RIGHTS_CSS, RightsDialog } from "./rights-dialog";
 import { texts, type Texts } from "./texts";
 import type { Loaded } from "./use-explorer";
 
 export const ACTIONS_CSS =
   DIALOG_CSS +
+  RIGHTS_CSS +
   `
 .dex-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px}
 .dex-menu{position:absolute;right:0;top:100%;z-index:1;min-width:14rem;margin:4px 0 0;padding:4px;list-style:none;background:#fff;border:1px solid ${THEME.divider};border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.15)}
@@ -357,7 +361,7 @@ const nameError =
 
 /**
  * Commandes d'un dossier. `create` : « Nouveau sous-dossier » (« Nouveau dossier » à la racine sans collection) ;
- * `others` : renommer, déplacer, supprimer, sauf à la racine de l'explorateur (réglage de la page).
+ * `others` : renommer, déplacer, gérer les droits, supprimer ; les droits seuls à la racine de l'explorateur (réglage de la page).
  */
 function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create: Command | null; others: Command[] } {
   const { t, lang } = m;
@@ -423,16 +427,25 @@ function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create
         }
       />,
     );
+  const manageRights = ({ id }: CollectionSummary): void =>
+    m.read(
+      () => readRights(m.webUrl, id),
+      (rights) =>
+        m.show(
+          <RightsDialog
+            lang={lang}
+            title={t.rightsTitle(node.name)}
+            rights={rights}
+            search={(query, signal) => searchAccessors(m.webUrl, query, signal)}
+            onCancel={m.close}
+            onSubmit={(chosen) => m.run(() => saveRights(m.webUrl, id, chosen).then(() => t.rightsSaved))}
+          />,
+        ),
+    );
+  const rights: Command[] = folder ? [[t.rights, () => manageRights(folder)]] : [];
   return {
     create: folder || isRoot ? [newLabel, create] : null,
-    others:
-      folder && !isRoot
-        ? [
-            [t.rename, rename],
-            [t.move, move],
-            [t.delete, remove],
-          ]
-        : [],
+    others: folder && !isRoot ? [[t.rename, rename], [t.move, move], ...rights, [t.delete, remove]] : rights,
   };
 }
 
