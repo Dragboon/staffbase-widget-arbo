@@ -1,4 +1,4 @@
-import React, { KeyboardEvent, ReactElement, useId, useRef, useState } from "react";
+import React, { KeyboardEvent, MouseEvent, ReactElement, useId, useRef, useState } from "react";
 
 import { THEME } from "../platform-style";
 import { descendants, findNode, FolderNode, FolderTree, joinPath, samePath } from "../tree";
@@ -49,11 +49,13 @@ export type FolderTreeProps = {
   expanded: Expanded;
   onOpen(path: string[]): void;
   onToggle(path: string[]): void;
+  /** Clic droit sur la ligne d'un dossier, ou touche Menu sur le dossier focalisé. */
+  onMenu?(node: FolderNode, e: MouseEvent): void;
 };
 
 type Row = { node: FolderNode; level: number; key: string };
 
-export function FolderTreeView({ root, rootLabel, label, openPath, expanded, onOpen, onToggle }: FolderTreeProps): ReactElement {
+export function FolderTreeView({ root, rootLabel, label, openPath, expanded, onOpen, onToggle, onMenu }: FolderTreeProps): ReactElement {
   const id = useId();
   const items = useRef(new Map<string, HTMLElement>());
   const openKey = joinPath(openPath);
@@ -141,8 +143,10 @@ export function FolderTreeView({ root, rootLabel, label, openPath, expanded, onO
         tabIndex={key === tabKey ? 0 : -1}
         onKeyDown={(e) => onKeyDown(e, row)}
         onFocus={(e) => e.target === e.currentTarget && setFocusKey(key)}
+        // Au clavier, l'événement vise le dossier focalisé ; à la souris, sa ligne. Les dossiers parents, qu'il traverse, l'ignorent.
+        onContextMenu={(e) => e.target === e.currentTarget && onMenu?.(node, e)}
       >
-        <div className="dex-tree-row" onClick={() => onOpen(node.path)}>
+        <div className="dex-tree-row" onClick={() => onOpen(node.path)} onContextMenu={(e) => onMenu?.(node, e)}>
           <span
             className="dex-tree-chevron"
             aria-hidden="true"

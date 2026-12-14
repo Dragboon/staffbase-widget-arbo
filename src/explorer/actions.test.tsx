@@ -457,6 +457,76 @@ describe("Management from the explorer", () => {
     expect(commands()).toEqual(["Déposer des fichiers", "Nouveau sous-dossier", "Studio"]);
   });
 
+  describe("right click on a folder", () => {
+    const row = (name: string): HTMLElement => screen.getByRole("button", { name: new RegExp(`^Dossier ${name}`) });
+    const label = (name: string): HTMLElement => within(treeitem(name)).getByText(name);
+    const menu = (name: string): HTMLElement => screen.getByRole("dialog", { name: `Dossier « ${name} » : actions` });
+
+    it("offers the folder's commands on a tree item and on a row, without opening the folder", async () => {
+      await openRh();
+      const files = jest.mocked(getCollectionFiles).mock.calls.length;
+      for (const [target, name] of [[label("Finance"), "Finance"], [row("Contrats"), "Contrats"]] as const) {
+        // `false` : le menu du navigateur ne s'ouvre pas par-dessus.
+        expect(fireEvent.contextMenu(target, { clientX: 20, clientY: 30 })).toBe(false);
+        expect(labels(menu(name))).toEqual(["Nouveau sous-dossier", "Renommer", "Déplacer", "Supprimer"]);
+        expect(menu(name)).toHaveStyle({ left: "20px", top: "30px" });
+        expectNeutralButtons(menu(name));
+        fireEvent(menu(name), new Event("close"));
+        expect(screen.queryByRole("dialog")).toBeNull();
+      }
+      expect(getCollectionFiles).toHaveBeenCalledTimes(files);
+    });
+
+    it("acts on the folder under the pointer, not on the open one", async () => {
+      jest.mocked(renameFolder).mockResolvedValue({ done: 1, failed: null, skipped: 0 });
+      await openRh();
+      fireEvent.contextMenu(label("Finance"));
+      fireEvent.click(within(menu("Finance")).getByRole("button", { name: "Renommer" }));
+      const dialog = screen.getByRole("dialog", { name: "Renommer « Finance »" });
+      fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Compta" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Renommer" }));
+      await waitFor(() => expect(status()).toHaveTextContent("1 dossier renommé."));
+      expect(renameFolder).toHaveBeenCalledWith(WEB_URL, expect.anything(), ["Finance"], ["Compta"]);
+      expect(screen.getByRole("heading", { name: "RH" })).toBeInTheDocument();
+    });
+
+    it("opens from the keyboard on the focused tree item, and closes on a press outside", async () => {
+      await openRh();
+      fireEvent.contextMenu(treeitem("RH"));
+      fireEvent.pointerDown(within(menu("RH")).getByRole("button", { name: "Renommer" }));
+      expect(menu("RH")).toBeInTheDocument();
+      fireEvent.pointerDown(menu("RH"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("stays inside the window", async () => {
+      await openRh();
+      const spy = jest.spyOn(HTMLDialogElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 200, height: 150 } as DOMRect);
+      fireEvent.contextMenu(label("RH"), { clientX: window.innerWidth - 10, clientY: window.innerHeight - 10 });
+      spy.mockRestore();
+      expect(menu("RH")).toHaveStyle({ left: `${window.innerWidth - 200}px`, top: `${window.innerHeight - 150}px` });
+    });
+
+    it("only creates at the explorer's root, and leaves the browser's menu where there is nothing to offer", async () => {
+      jest.mocked(listCollections).mockResolvedValue([collection("a26", "/Achats/2026")]);
+      const { unmount } = render(<Explorer webUrl={WEB_URL} />);
+      await screen.findByRole("button", { name: "Nouveau dossier" });
+      fireEvent.contextMenu(label("Tous les dossiers"));
+      expect(labels(menu("Tous les dossiers"))).toEqual(["Nouveau dossier"]);
+      fireEvent(menu("Tous les dossiers"), new Event("close"));
+      expect(fireEvent.contextMenu(label("Achats"))).toBe(true);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      unmount();
+
+      jest.mocked(canManageFiles).mockResolvedValue(false);
+      render(<Explorer webUrl={WEB_URL} />);
+      await screen.findByRole("treeitem", { name: "Achats" });
+      await act(async () => {});
+      expect(fireEvent.contextMenu(label("Achats"))).toBe(true);
+      expect(fireEvent.contextMenu(label("Tous les dossiers"))).toBe(true);
+    });
+  });
+
   it("renames the open folder and keeps it open at its new path", async () => {
     jest.mocked(renameFolder).mockResolvedValue({ done: 1, skipped: 0, failed: null });
     await openRh();

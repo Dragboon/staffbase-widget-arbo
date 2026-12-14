@@ -3,7 +3,7 @@
  * titrées (`aria-labelledby`), fermées par Échap (événement `close`). Le retour
  * du focus à l'élément qui les a ouvertes est fait par `useManager`.
  */
-import React, { ReactElement, ReactNode, useEffect, useId, useRef, useState } from "react";
+import React, { ReactElement, ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type { Version } from "../api/media";
 import { THEME } from "../platform-style";
@@ -20,6 +20,9 @@ export const DIALOG_CSS = `
 .dex-list{max-height:50vh;margin:0;padding:0;overflow:auto;list-style:none}
 .dex-list li{padding:2px 0}
 .dex-buttons{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.dex-context{inset:auto;min-width:14rem;margin:0;padding:0;border:1px solid ${THEME.divider};border-radius:6px;background:#fff;color:inherit;font:inherit;box-shadow:0 4px 12px rgba(0,0,0,.15)}
+.dex-context::backdrop{background:transparent}
+.dex-context ul{padding:4px}
 `;
 
 function Modal({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }): ReactElement {
@@ -30,6 +33,55 @@ function Modal({ title, onClose, children }: { title: string; onClose(): void; c
     <dialog ref={ref} className="dex-dialog" aria-labelledby={titleId} onClose={onClose}>
       <h2 id={titleId}>{title}</h2>
       {children}
+    </dialog>
+  );
+}
+
+/** Commande d'un menu : libellé, action. */
+export type Command = [string, () => void];
+
+/**
+ * Menu du clic droit, au point `at` de la fenêtre. `<dialog>` modal : il passe au-dessus de tout, n'est pas coupé par le
+ * conteneur du bloc, et Échap le ferme.
+ */
+export function ContextMenu({ label, at, items, onClose }: { label: string; at: { x: number; y: number }; items: Command[]; onClose(): void }): ReactElement {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (!menu) {
+      return;
+    }
+    menu.showModal();
+    const { width, height } = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(0, Math.min(at.x, window.innerWidth - width))}px`;
+    menu.style.top = `${Math.max(0, Math.min(at.y, window.innerHeight - height))}px`;
+  }, []);
+  return (
+    // Un appui hors du menu vise le `<dialog>` lui-même : la liste le recouvre en entier.
+    <dialog
+      ref={ref}
+      className="dex-context"
+      aria-label={label}
+      onClose={onClose}
+      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <ul className="dex-list">
+        {items.map(([item, action]) => (
+          <li key={item}>
+            <button
+              type="button"
+              className="dex-btn"
+              onClick={() => {
+                onClose();
+                action();
+              }}
+            >
+              {item}
+            </button>
+          </li>
+        ))}
+      </ul>
     </dialog>
   );
 }

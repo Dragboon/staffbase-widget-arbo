@@ -1,8 +1,8 @@
 /**
  * Gestion depuis l'explorateur : droit de gestion, opérations (une à la fois),
- * messages dans la zone `role="status"`, barre d'outils et menus « Actions ».
+ * messages dans la zone `role="status"`, barre d'outils, menus « Actions » et menu du clic droit.
  */
-import React, { HTMLAttributes, ReactElement, ReactNode, RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { HTMLAttributes, MouseEvent, ReactElement, ReactNode, RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { addEntries, canManageFiles, listCollections, removeEntries, type CollectionFile } from "../api/collections";
 import { ApiError } from "../api/http";
@@ -22,7 +22,7 @@ import {
   type FolderNode,
   type FolderTree,
 } from "../tree";
-import { ConfirmDialog, DIALOG_CSS, FolderPickerDialog, NameDialog, VersionsDialog } from "./dialogs";
+import { ConfirmDialog, ContextMenu, DIALOG_CSS, FolderPickerDialog, NameDialog, VersionsDialog, type Command } from "./dialogs";
 import { texts, type Texts } from "./texts";
 import type { Loaded } from "./use-explorer";
 
@@ -241,7 +241,7 @@ export function useManager(
  * Bouton qui déplie ses commandes ; une commande choisie replie le menu et rend le focus au bouton.
  * `label` : contenu visible ; `name` : nom accessible complet.
  */
-function ActionMenu({ m, label, name, items, compact }: { m: Manager; label: ReactNode; name: string; items: [string, () => void][]; compact?: boolean }): ReactElement {
+function ActionMenu({ m, label, name, items, compact }: { m: Manager; label: ReactNode; name: string; items: Command[]; compact?: boolean }): ReactElement {
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
   // Aligné à gauche du bouton, décalé d'autant de pixels ; `undefined` : aligné à droite.
@@ -356,17 +356,18 @@ const nameError =
   };
 
 /**
- * Barre du dossier ouvert : « Déposer des fichiers », « Nouveau sous-dossier » (« Nouveau dossier » à la racine
- * sans collection), menu « Dossier » (sauf à la racine de l'explorateur, réglage de la page), lien vers Studio.
+ * Commandes d'un dossier. `create` : « Nouveau sous-dossier » (« Nouveau dossier » à la racine sans collection) ;
+ * `others` : renommer, déplacer, supprimer, sauf à la racine de l'explorateur (réglage de la page).
  */
-export function Toolbar({ m, node, isRoot }: { m: Manager; node: FolderNode; isRoot: boolean }): ReactElement {
-  const { t } = m;
+function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create: Command | null; others: Command[] } {
+  const { t, lang } = m;
   const folder = node.collection;
+  const parent = node.path.slice(0, -1);
   const newLabel = folder ? t.newSubfolder : t.newFolder;
   const create = (): void =>
     m.show(
       <NameDialog
-        lang={m.lang}
+        lang={lang}
         title={newLabel}
         confirmLabel={t.create}
         validate={nameError(m, node.path)}
@@ -380,37 +381,6 @@ export function Toolbar({ m, node, isRoot }: { m: Manager; node: FolderNode; isR
         }
       />,
     );
-  const choose = (e: React.ChangeEvent<HTMLInputElement>): void => {
-    if (folder) {
-      m.upload(folder, Array.from(e.target.files ?? []));
-    }
-    e.target.value = "";
-  };
-  return (
-    <div className="dex-toolbar">
-      {folder && (
-        <label className="dex-btn">
-          {t.upload}
-          <input type="file" multiple className="dex-hidden" disabled={m.busy} onChange={choose} />
-        </label>
-      )}
-      {(folder || isRoot) && (
-        <button type="button" className="dex-btn" disabled={m.busy} onClick={create}>
-          {newLabel}
-        </button>
-      )}
-      {folder && !isRoot && <FolderActions m={m} node={node} />}
-      <a href={`${m.webUrl.replace(/\/+$/, "")}/studio/filemanager/collections`} target="_blank" rel="noopener noreferrer" style={{ color: THEME.link }}>
-        {t.studioRights}
-      </a>
-    </div>
-  );
-}
-
-/** Menu « Dossier » : renommer, déplacer, supprimer le dossier ouvert, muni d'une collection. */
-function FolderActions({ m, node }: { m: Manager; node: FolderNode }): ReactElement {
-  const { t, lang } = m;
-  const parent = node.path.slice(0, -1);
   const rename = (): void =>
     m.show(
       <NameDialog
@@ -453,21 +423,72 @@ function FolderActions({ m, node }: { m: Manager; node: FolderNode }): ReactElem
         }
       />,
     );
+  return {
+    create: folder || isRoot ? [newLabel, create] : null,
+    others:
+      folder && !isRoot
+        ? [
+            [t.rename, rename],
+            [t.move, move],
+            [t.delete, remove],
+          ]
+        : [],
+  };
+}
+
+/** Menu du clic droit (ou de la touche Menu) sur un dossier ; sans commande à offrir, le navigateur garde le sien. */
+export function openFolderMenu(m: Manager, node: FolderNode, isRoot: boolean, e: MouseEvent): void {
+  const { create, others } = folderCommands(m, node, isRoot);
+  const items = create ? [create, ...others] : others;
+  if (!m.canManage || m.busy || items.length === 0) {
+    return;
+  }
+  e.preventDefault();
+  m.show(
+    <ContextMenu label={m.t.folderActionsFor(node.name || m.t.allFolders)} at={{ x: e.clientX, y: e.clientY }} items={items} onClose={m.close} />,
+  );
+}
+
+/** Barre du dossier ouvert : « Déposer des fichiers », créer un dossier, menu « Dossier », lien vers Studio. */
+export function Toolbar({ m, node, isRoot }: { m: Manager; node: FolderNode; isRoot: boolean }): ReactElement {
+  const { t } = m;
+  const folder = node.collection;
+  const { create, others } = folderCommands(m, node, isRoot);
+  const choose = (e: React.ChangeEvent<HTMLInputElement>): void => {
+    if (folder) {
+      m.upload(folder, Array.from(e.target.files ?? []));
+    }
+    e.target.value = "";
+  };
   return (
-    <ActionMenu
-      m={m}
-      label={
-        <span>
-          {t.folderMenu} <span aria-hidden="true">▾</span>
-        </span>
-      }
-      name={t.folderActionsFor(node.name)}
-      items={[
-        [t.rename, rename],
-        [t.move, move],
-        [t.delete, remove],
-      ]}
-    />
+    <div className="dex-toolbar">
+      {folder && (
+        <label className="dex-btn">
+          {t.upload}
+          <input type="file" multiple className="dex-hidden" disabled={m.busy} onChange={choose} />
+        </label>
+      )}
+      {create && (
+        <button type="button" className="dex-btn" disabled={m.busy} onClick={create[1]}>
+          {create[0]}
+        </button>
+      )}
+      {others.length > 0 && (
+        <ActionMenu
+          m={m}
+          label={
+            <span>
+              {t.folderMenu} <span aria-hidden="true">▾</span>
+            </span>
+          }
+          name={t.folderActionsFor(node.name)}
+          items={others}
+        />
+      )}
+      <a href={`${m.webUrl.replace(/\/+$/, "")}/studio/filemanager/collections`} target="_blank" rel="noopener noreferrer" style={{ color: THEME.link }}>
+        {t.studioRights}
+      </a>
+    </div>
   );
 }
 

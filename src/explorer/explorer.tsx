@@ -16,7 +16,7 @@ import { flushSync } from "react-dom";
 
 import { joinPath, samePath, splitPath, type FolderTree } from "../tree";
 import { TEXT_STYLE, THEME } from "../platform-style";
-import { ACTIONS_CSS, FileActions, Toolbar, useDropZone, useManager } from "./actions";
+import { ACTIONS_CSS, FileActions, openFolderMenu, Toolbar, useDropZone, useManager } from "./actions";
 import { FileRow, ROW_CSS, TILE, sortFiles } from "./file-row";
 import { FolderTreeView, nearestNode, prune, remap, TREE_CSS, withAncestors, type Expanded } from "./folder-tree";
 import { BUTTON_CSS } from "./styles";
@@ -201,7 +201,16 @@ export function ExplorerView({ tree, ...props }: ExplorerProps & { tree: Loaded<
       ? search.status === "ready" && hits.length > 0 && t.found(hits.length)
       : files.status === "ready" && t.summary(name, node.children.length, fileList.length);
   const treeView = data && node && (
-    <FolderTreeView root={data.root} rootLabel={rootLabel} label={t.folders} openPath={node.path} expanded={expanded} onOpen={(p) => open(p, narrow)} onToggle={toggle} />
+    <FolderTreeView
+      root={data.root}
+      rootLabel={rootLabel}
+      label={t.folders}
+      openPath={node.path}
+      expanded={expanded}
+      onOpen={(p) => open(p, narrow)}
+      onToggle={toggle}
+      onMenu={(target, e) => openFolderMenu(m, target, target === data.root, e)}
+    />
   );
   // Titre du dossier ouvert, cible du focus : dernier élément du fil d'Ariane en forme large, seul en forme étroite.
   const title = node && (
@@ -309,7 +318,11 @@ export function ExplorerView({ tree, ...props }: ExplorerProps & { tree: Loaded<
                     ))
                   : [
                       ...node.children.map((child) => (
-                        <li key={`/${child.name}`} style={{ display: "flex", alignItems: "center", gap: "4px", borderBottom: `1px solid ${THEME.divider}` }}>
+                        <li
+                          key={`/${child.name}`}
+                          onContextMenu={(e) => openFolderMenu(m, child, false, e)}
+                          style={{ display: "flex", alignItems: "center", gap: "4px", borderBottom: `1px solid ${THEME.divider}` }}
+                        >
                           <button type="button" className="dex-btn dex-folder" onClick={() => open(child.path)}>
                             <span className="dex-hidden">{t.folder} </span>
                             <span style={{ ...TILE, display: "flex", alignItems: "center", justifyContent: "center", background: "#FAEEDA", color: "#854F0B" }}>
