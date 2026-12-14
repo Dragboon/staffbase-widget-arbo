@@ -60,7 +60,7 @@ Gestion
 
 Quand « Permettre la gestion » est actif, les personnes qui ont accès à Studio > Fichiers voient en plus :
 
-- **Dossiers** : une barre d'outils au-dessus de la liste agit sur le dossier ouvert. Dans un dossier qui a une collection : « Déposer des fichiers » (plusieurs à la fois, ou par glisser-déposer n'importe où sur le dossier ouvert), « Nouveau sous-dossier » et le menu « Dossier » (renommer, déplacer, gérer les droits, supprimer un dossier vide). Un **clic droit** sur un dossier, dans l'arbre ou dans la liste, offre les mêmes commandes sans l'ouvrir, sauf le dépôt (au clavier : touche Menu ou Maj+F10). Le dossier racine de l'explorateur ne se renomme, ne se déplace et ne se supprime pas (c'est le réglage « Dossier racine » du bloc).
+- **Dossiers** : une barre d'outils au-dessus de la liste agit sur le dossier ouvert. Dans un dossier : « Déposer des fichiers » (plusieurs à la fois, ou par glisser-déposer n'importe où sur le dossier ouvert), « Nouveau sous-dossier » et le menu « Dossier » (renommer, déplacer, gérer les droits, supprimer un dossier vide). Un **clic droit** sur un dossier, dans l'arbre ou dans la liste, offre les mêmes commandes sans l'ouvrir, sauf le dépôt (au clavier : touche Menu ou Maj+F10). Le dossier racine de l'explorateur ne se renomme, ne se déplace et ne se supprime pas (c'est le réglage « Dossier racine » du bloc).
 - **Fichiers** : menu « ⋯ » de chaque ligne : déplacer, copier vers un autre dossier, retirer du dossier, nouvelle version avec une note, historique des versions, supprimer de la plateforme (la fenêtre liste d'abord les pages qui utilisent le fichier).
 
 Toute action destructrice demande une confirmation. Le widget ne connaît pas les groupes du lecteur : il propose les actions à toute personne qui a accès aux Fichiers, et **la plateforme applique les droits dossier par dossier**. En cas de refus, le message « Vous n'avez pas le droit de modifier ce dossier. » s'affiche.
@@ -70,7 +70,14 @@ Toute action destructrice demande une confirmation. Le widget ne connaît pas le
 - à la racine, un nouveau dossier est **lisible par tous les utilisateurs** de la plateforme et géré par son créateur ; pour des documents sensibles, restreindre sa lecture avec « Gérer les droits » avant d'y déposer des fichiers ;
 - dans un autre dossier, il copie les droits du plus proche dossier parent qui a une collection ; s'il n'y en a pas, seul son créateur y a accès.
 
-« Gérer les droits » les change ensuite, dossier par dossier, comme « Partager la collection » dans Studio : « Vue » et « Gérer » s'ouvrent à tous les utilisateurs, à des utilisateurs et groupes choisis, ou à personne d'autre. La personne qui enregistre garde toujours ses accès, et la plateforme ajoute les gestionnaires aux lecteurs. Déplacer un dossier ne change pas ses droits. Un dossier sans collection (parent que le lecteur ne voit pas) n'offre que le lien vers Studio, plus « Nouveau dossier » s'il est à la racine.
+« Gérer les droits » les change ensuite, dossier par dossier, comme « Partager la collection » dans Studio : « Vue » et « Gérer » s'ouvrent à tous les utilisateurs, à des utilisateurs et groupes choisis, ou à personne d'autre. La personne qui enregistre garde toujours ses accès, et la plateforme ajoute les gestionnaires aux lecteurs. Déplacer un dossier ne change pas ses droits.
+
+**Un dossier supprimé ou renommé dans Studio est recréé.** Studio n'agit que sur une collection : les sous-dossiers restent à leur place, et leur dossier parent manque. Il reste affiché, et la première action d'un gestionnaire sur lui (dépôt, sous-dossier, droits, renommage, déplacement, fichier qui y est déplacé ou copié) le recrée, ce qu'un message annonce :
+
+- il est recréé **vide**, avec les droits d'un nouveau dossier et ses propres parents s'ils manquent aussi. Un dossier renommé dans Studio garde ses fichiers sous son nouveau nom ;
+- l'affichage de la page ne recrée rien ;
+- un dossier qui existe, mais que la personne n'a pas le droit de voir, n'est pas recréé : un message le dit. Elle peut quand même y créer un sous-dossier ;
+- renommer, déplacer ou supprimer un dossier depuis le widget ne laisse aucun dossier manquant : rien n'est recréé. Seule exception, qui ne se distingue pas d'une suppression dans Studio : agir sur un dossier qu'un collègue vient de supprimer, depuis une page qui l'affiche encore.
 
 Dans l'éditeur de Studio, l'aperçu n'offre jamais la gestion : on gère depuis la page publiée. Sous l'aperçu, un texte réservé à l'éditeur indique combien de dossiers sont visibles et signale les chemins en double.
 
@@ -82,6 +89,7 @@ Le widget fait ces appels depuis la même origine que l'app, avec les cookies de
 | Besoin | Route | Constaté le 11/12/2026 |
 |---|---|---|
 | Collections visibles | `GET /api/medialibrary/collections?limit=500&sortBy=collectionNameAsc&cursor=…` | Une collection créée apparaît dans la liste de son créateur. |
+| Toutes les collections | `GET /api/medialibrary/collections/all` (mêmes paramètres) | « Toutes les collections » de Studio, lue avant de recréer un dossier. Testé avec un compte administrateur le 14/12/2026. |
 | Fichiers d'une collection | `GET /api/medialibrary/collections/{id}/entries` | Utilisé aussi par widget-collection. |
 | Droit de gestion | `GET /api/medialibrary/discover` | `discoverRights` contient `ACCESS_FILE_MANAGER`. |
 | Jeton CSRF | `GET /auth/discover` | `csrfToken`. |
@@ -105,6 +113,7 @@ Limites connues
 - Deux gestionnaires qui modifient la même collection en même temps : le dernier gagne.
 - La plateforme accepte deux collections de même nom : le widget refuse de créer un dossier existant, mais deux créations simultanées donnent un doublon, signalé dans l'aperçu de l'éditeur.
 - Renommer, déplacer ou supprimer un dossier qui a un doublon ne touche pas le doublon : il reprend l'ancien chemin et y réapparaît comme dossier.
+- Un dossier sans sous-dossier, supprimé dans Studio ou dont le nom y perd son « / », disparaît de l'explorateur sans laisser de trace : il n'est recréé que depuis une page qui l'affichait encore.
 - Le créateur d'un dossier en devient lecteur et gestionnaire, en plus des droits fixés à la création.
 - Un dépôt dont le classement dans le dossier échoue laisse le fichier sur la plateforme, sans dossier ; le déposer à nouveau le crée en double.
 - Supprimer un fichier le retire de toutes les pages et collections.
@@ -114,7 +123,7 @@ Limites connues
 **À vérifier avant la mise en production** :
 
 - Ce que voit un compte lecteur ordinaire : collections ouvertes à son groupe, pas de droit `ACCESS_FILE_MANAGER`, création d'une collection refusée (403).
-- Ce que voit un gestionnaire qui n'est pas administrateur : recherche d'utilisateurs et de groupes dans « Gérer les droits ».
+- Ce que voit un gestionnaire qui n'est pas administrateur : recherche d'utilisateurs et de groupes dans « Gérer les droits », et lecture de toutes les collections. Si cette lecture lui est refusée, rien n'est recréé ; si elle ne lui rend que les collections qu'il voit, il peut recréer en double un dossier qu'il ne voit pas.
 - L'application mobile : non vérifié.
 
 Développement
@@ -139,7 +148,7 @@ En local, l'API Staffbase n'est pas joignable : l'aperçu sert surtout à vérif
 | `src/configuration-schema.ts` | Formulaire de configuration affiché dans Studio. |
 | `src/tree.ts` | Noms de collections, chemins et arbre de dossiers. |
 | `src/api/` | Appels à la plateforme : collections, fichiers, utilisateurs et groupes, jeton CSRF. |
-| `src/operations/` | Opérations sur les dossiers (créer, renommer, déplacer, supprimer, droits) et les fichiers (déposer, déplacer). |
+| `src/operations/` | Opérations sur les dossiers (créer, recréer, renommer, déplacer, supprimer, droits) et les fichiers (déposer, déplacer). |
 | `src/explorer/` | Interface : `explorer.tsx` (disposition, volet en forme étroite, fil d'Ariane, liste), `folder-tree.tsx` (arbre et clavier), `actions.tsx` (barre d'outils, menus), `rights-dialog.tsx` (droits d'un dossier), `styles.ts` (boutons neutres), recherche, fenêtres de confirmation, `texts.ts`. |
 | `src/editor-preview.tsx` | Aperçu dans l'éditeur, avec le diagnostic. |
 | `src/platform-style.ts` | Typographie et couleurs du thème Staffbase. |

@@ -132,7 +132,7 @@ export function ExplorerView({ tree, ...props }: ExplorerProps & { tree: Loaded<
   useEffect(() => {
     if (narrow && m.notice) statusRef.current?.scrollIntoView({ block: "nearest" });
   }, [m.notice]);
-  const drop = useDropZone(m, m.canManage && !needle ? (node?.collection ?? null) : null);
+  const drop = useDropZone(m, m.canManage && !needle && node && node.path.length > 0 ? node : null);
 
   const rootLabel = rootPath[rootPath.length - 1] ?? t.allFolders;
   const heading = resolveHeading(props.heading, rootLabel);

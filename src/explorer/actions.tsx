@@ -9,7 +9,7 @@ import { addEntries, canManageFiles, listCollections, removeEntries, type Collec
 import { ApiError } from "../api/http";
 import { deleteMedium, getUsage, getVersions, replaceMedium } from "../api/media";
 import { moveFile, uploadFiles } from "../operations/files";
-import { createFolder, deleteFolder, OperationError, renameFolder } from "../operations/folders";
+import { createFolder, deleteFolder, ensureFolder, OperationError, renameFolder } from "../operations/folders";
 import { readRights, saveRights } from "../operations/rights";
 import { ancestorChain, THEME } from "../platform-style";
 import {
@@ -84,8 +84,13 @@ export type Manager = {
   run(task: () => Promise<ReactNode>): void;
   /** Lecture préalable à une fenêtre (usages, versions), sous `busy` comme une opération. */
   read<T>(load: () => Promise<T>, then: (value: T) => void): void;
-  rename(from: string[], to: string[]): void;
-  upload(folder: CollectionSummary, files: File[]): void;
+  /**
+   * Dossier sur lequel agir, dans une opération ou une lecture : recréé s'il manque sur la plateforme, ce que le message
+   * annonce ; sous son nom actuel s'il a été renommé depuis l'affichage.
+   */
+  ensure(node: FolderNode): Promise<CollectionSummary>;
+  rename(node: FolderNode, to: string[]): void;
+  upload(node: FolderNode, files: File[]): void;
 };
 
 export function useManager(
@@ -146,6 +151,38 @@ export function useManager(
     return state.data;
   };
 
+  // Annonce d'un dossier recréé, placée devant le résultat de l'opération en cours.
+  const restored = useRef("");
+  const conclude = (result: ReactNode): void => {
+    const announce = restored.current;
+    restored.current = "";
+    setNotice(
+      announce ? (
+        <>
+          {announce} {result}
+        </>
+      ) : (
+        result
+      ),
+    );
+  };
+
+  const ensure = async (node: FolderNode): Promise<CollectionSummary> => {
+    const found = await ensureFolder(webUrl, node);
+    const path = splitPath(found.folder.name);
+    const moved = !samePath(path, node.path);
+    if (found.restored) {
+      restored.current = t.restored(joinPath(path));
+    }
+    if (moved) {
+      nav.follow(node.path, path);
+    }
+    if (found.restored || moved) {
+      await tree.reload();
+    }
+    return found.folder;
+  };
+
   const run = async (task: () => Promise<ReactNode>): Promise<void> => {
     remember();
     setDialog(null);
@@ -160,7 +197,7 @@ export function useManager(
     // Même après un échec : une opération interrompue a pu changer une partie des dossiers. Occupé jusqu'à
     // l'arrivée des rechargements : avant, l'ancien arbre s'afficherait (l'ancêtre d'un dossier renommé) avec des commandes actives.
     await Promise.all([tree.reload(), files.reload()]);
-    setNotice(result);
+    conclude(result);
     setBusy(false);
   };
 
@@ -172,8 +209,9 @@ export function useManager(
     setBusy(true);
     try {
       then(await load());
+      conclude(null);
     } catch (error) {
-      setNotice(errorText(error, t));
+      conclude(errorText(error, t));
     } finally {
       setBusy(false);
     }
@@ -182,8 +220,13 @@ export function useManager(
   const fresh = async (): Promise<FolderTree> => buildTree(await listCollections(webUrl), splitPath(rootPath ?? ""));
 
   // renameFolder ne lève pas sur un échec d'API : il rend un rapport, et l'arbre est rechargé dans tous les cas.
-  const rename = (from: string[], to: string[]): void =>
+  const rename = (node: FolderNode, to: string[]): void =>
     void run(async () => {
+      const from = node.path;
+      // Déplacé ou renommé par quelqu'un depuis l'affichage : `to`, bâti sur l'ancien chemin, le sortirait de sa nouvelle place.
+      if (!samePath(splitPath((await ensure(node)).name), from)) {
+        throw new OperationError("not-found");
+      }
       const report = await renameFolder(webUrl, await fresh(), from, to);
       if (!report.failed) {
         nav.follow(from, to);
@@ -193,18 +236,19 @@ export function useManager(
         <>
           {t.renameStopped(report.done, report.done + 1 + report.skipped, joinPath(splitPath(report.failed.name)))}
           {isForbidden(report.failed.error) && ` ${t.forbidden}`}{" "}
-          <button type="button" className="dex-btn" onClick={() => rename(from, to)}>
+          <button type="button" className="dex-btn" onClick={() => rename(node, to)}>
             {t.retry}
           </button>
         </>
       );
     });
 
-  const upload = (folder: CollectionSummary, chosen: File[]): void => {
+  const upload = (node: FolderNode, chosen: File[]): void => {
     if (chosen.length === 0) {
       return;
     }
     void run(async () => {
+      const folder = await ensure(node);
       setNotice(t.uploading(0, chosen.length));
       const { added, failed } = await uploadFiles(webUrl, folder, chosen, (done, total) => setNotice(t.uploading(done, total)));
       return [
@@ -236,6 +280,7 @@ export function useManager(
     close: () => setDialog(null),
     run,
     read,
+    ensure,
     rename,
     upload,
   };
@@ -360,14 +405,26 @@ const nameError =
   };
 
 /**
- * Commandes d'un dossier. `create` : « Nouveau sous-dossier » (« Nouveau dossier » à la racine sans collection) ;
+ * Commandes d'un dossier. `create` : « Nouveau sous-dossier » (« Nouveau dossier » tout en haut, où il n'y a pas de dossier) ;
  * `others` : renommer, déplacer, gérer les droits, supprimer ; les droits seuls à la racine de l'explorateur (réglage de la page).
+ * Un dossier sans collection, qui a toujours des sous-dossiers, ne se supprime pas ; les autres commandes le recréent.
  */
-function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create: Command | null; others: Command[] } {
+function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create: Command; others: Command[] } {
   const { t, lang } = m;
-  const folder = node.collection;
+  const isFolder = node.path.length > 0;
   const parent = node.path.slice(0, -1);
-  const newLabel = folder ? t.newSubfolder : t.newFolder;
+  const newLabel = isFolder ? t.newSubfolder : t.newFolder;
+  // Dans un dossier qu'elle ne peut pas voir, la personne peut quand même créer un dossier, réservé à elle seule.
+  const currentPath = (): Promise<string[]> =>
+    m.ensure(node).then(
+      (folder) => splitPath(folder.name),
+      (error: unknown) => {
+        if (error instanceof OperationError && error.reason === "hidden") {
+          return node.path;
+        }
+        throw error;
+      },
+    );
   const create = (): void =>
     m.show(
       <NameDialog
@@ -378,9 +435,10 @@ function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create
         onCancel={m.close}
         onSubmit={(name) =>
           m.run(async () => {
-            await createFolder(m.webUrl, await m.fresh(), node, name);
-            m.nav.expand(node.path);
-            return t.created(joinPath([...node.path, name.trim()]));
+            const path = isFolder ? await currentPath() : node.path;
+            await createFolder(m.webUrl, await m.fresh(), { ...node, path }, name);
+            m.nav.expand(path);
+            return t.created(joinPath([...path, name.trim()]));
           })
         }
       />,
@@ -394,7 +452,7 @@ function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create
         initial={node.name}
         validate={nameError(m, parent, node.name)}
         onCancel={m.close}
-        onSubmit={(name) => (name.trim() === node.name ? m.close() : m.rename(node.path, [...parent, name.trim()]))}
+        onSubmit={(name) => (name.trim() === node.name ? m.close() : m.rename(node, [...parent, name.trim()]))}
       />,
     );
   // Ni le dossier, ni ses descendants, ni son parent actuel (rien à déplacer : renameFolder le refuserait).
@@ -407,7 +465,7 @@ function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create
         title={t.moveTitle(node.name)}
         folders={targets()}
         onCancel={m.close}
-        onPick={(target) => m.rename(node.path, [...target.path, node.name])}
+        onPick={(target) => m.rename(node, [...target.path, node.name])}
       />,
     );
   const remove = (): void =>
@@ -427,10 +485,13 @@ function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create
         }
       />,
     );
-  const manageRights = ({ id }: CollectionSummary): void =>
+  const manageRights = (): void =>
     m.read(
-      () => readRights(m.webUrl, id),
-      (rights) =>
+      async () => {
+        const { id } = await m.ensure(node);
+        return { id, rights: await readRights(m.webUrl, id) };
+      },
+      ({ id, rights }) =>
         m.show(
           <RightsDialog
             lang={lang}
@@ -442,50 +503,45 @@ function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create
           />,
         ),
     );
-  const rights: Command[] = folder ? [[t.rights, () => manageRights(folder)]] : [];
+  const rights: Command[] = isFolder ? [[t.rights, manageRights]] : [];
+  const deletion: Command[] = node.collection ? [[t.delete, remove]] : [];
   return {
-    create: folder || isRoot ? [newLabel, create] : null,
-    others: folder && !isRoot ? [[t.rename, rename], [t.move, move], ...rights, [t.delete, remove]] : rights,
+    create: [newLabel, create],
+    others: isRoot ? rights : [[t.rename, rename], [t.move, move], ...rights, ...deletion],
   };
 }
 
-/** Menu du clic droit (ou de la touche Menu) sur un dossier ; sans commande à offrir, le navigateur garde le sien. */
+/** Menu du clic droit (ou de la touche Menu) sur un dossier ; pour un lecteur, celui du navigateur. */
 export function openFolderMenu(m: Manager, node: FolderNode, isRoot: boolean, e: MouseEvent): void {
-  const { create, others } = folderCommands(m, node, isRoot);
-  const items = create ? [create, ...others] : others;
-  if (!m.canManage || m.busy || items.length === 0) {
+  if (!m.canManage || m.busy) {
     return;
   }
+  const { create, others } = folderCommands(m, node, isRoot);
   e.preventDefault();
   m.show(
-    <ContextMenu label={m.t.folderActionsFor(node.name || m.t.allFolders)} at={{ x: e.clientX, y: e.clientY }} items={items} onClose={m.close} />,
+    <ContextMenu label={m.t.folderActionsFor(node.name || m.t.allFolders)} at={{ x: e.clientX, y: e.clientY }} items={[create, ...others]} onClose={m.close} />,
   );
 }
 
 /** Barre du dossier ouvert : « Déposer des fichiers », créer un dossier, menu « Dossier », lien vers Studio. */
 export function Toolbar({ m, node, isRoot }: { m: Manager; node: FolderNode; isRoot: boolean }): ReactElement {
   const { t } = m;
-  const folder = node.collection;
   const { create, others } = folderCommands(m, node, isRoot);
   const choose = (e: React.ChangeEvent<HTMLInputElement>): void => {
-    if (folder) {
-      m.upload(folder, Array.from(e.target.files ?? []));
-    }
+    m.upload(node, Array.from(e.target.files ?? []));
     e.target.value = "";
   };
   return (
     <div className="dex-toolbar">
-      {folder && (
+      {node.path.length > 0 && (
         <label className="dex-btn">
           {t.upload}
           <input type="file" multiple className="dex-hidden" disabled={m.busy} onChange={choose} />
         </label>
       )}
-      {create && (
-        <button type="button" className="dex-btn" disabled={m.busy} onClick={create[1]}>
-          {create[0]}
-        </button>
-      )}
+      <button type="button" className="dex-btn" disabled={m.busy} onClick={create[1]}>
+        {create[0]}
+      </button>
       {others.length > 0 && (
         <ActionMenu
           m={m}
@@ -520,9 +576,14 @@ export function FileActions({ m, file, folder }: { m: Manager; file: CollectionF
       <FolderPickerDialog
         lang={lang}
         title={title}
-        folders={descendants(m.tree().root).filter((f) => f.collection && f.collection.id !== folder.id)}
+        folders={descendants(m.tree().root).filter((f) => f.path.length > 0 && f.collection?.id !== folder.id)}
         onCancel={m.close}
-        onPick={(target) => m.run(() => act(target.collection as CollectionSummary, joinPath(target.path)))}
+        onPick={(target) =>
+          m.run(async () => {
+            const to = await m.ensure(target);
+            return act(to, joinPath(splitPath(to.name)));
+          })
+        }
       />,
     );
   const newVersion = (): void => {
@@ -617,12 +678,12 @@ export function FileActions({ m, file, folder }: { m: Manager; file: CollectionF
 }
 
 /**
- * Dépôt par glisser-déposer sur le volet du dossier ouvert ; inactif si `folder === null` ou pendant une opération :
+ * Dépôt par glisser-déposer sur le volet du dossier ouvert ; inactif si `node === null` ou pendant une opération :
  * le fichier est alors refusé, pour que le navigateur ne l'ouvre pas à la place de la page.
  */
-export function useDropZone(m: Manager, folder: CollectionSummary | null): HTMLAttributes<HTMLElement> {
+export function useDropZone(m: Manager, node: FolderNode | null): HTMLAttributes<HTMLElement> {
   const [over, setOver] = useState(false);
-  const target = m.busy ? null : folder;
+  const target = m.busy ? null : node;
   return {
     className: over && target ? "dex-main dex-drop" : "dex-main",
     onDragOver: (e) => {

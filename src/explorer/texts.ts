@@ -82,6 +82,7 @@ const TEXTS = {
     historyTitle: (name: string) => `Historique de « ${name} »`,
     current: "version actuelle",
     created: (path: string) => `Dossier « ${path} » créé.`,
+    restored: (path: string) => `Le dossier « ${path} » n'existait plus : il a été recréé.`,
     renamed: (n: number) => (n > 1 ? `${n} dossiers renommés.` : `${n} dossier renommé.`),
     renameStopped: (done: number, total: number, name: string) =>
       `${done} ${done > 1 ? "dossiers renommés" : "dossier renommé"} sur ${total}. Échec sur « ${name} ».`,
@@ -103,6 +104,7 @@ const TEXTS = {
       "into-itself": "Impossible de déplacer un dossier dans lui-même.",
       "not-found": "Dossier introuvable.",
       "not-empty": "Le dossier n'est pas vide : supprimez d'abord ses fichiers et sous-dossiers.",
+      hidden: "Ce dossier existe, mais vous n'avez pas le droit de le voir. Ses droits se changent dans Studio.",
     },
     invalidName: {
       empty: "Le nom est vide.",
@@ -179,6 +181,7 @@ const TEXTS = {
     historyTitle: (name: string) => `History of “${name}”`,
     current: "current version",
     created: (path: string) => `Folder “${path}” created.`,
+    restored: (path: string) => `The folder “${path}” no longer existed: it has been created again.`,
     renamed: (n: number) => (n === 1 ? "1 folder renamed." : `${n} folders renamed.`),
     renameStopped: (done: number, total: number, name: string) =>
       `${done} ${done === 1 ? "folder" : "folders"} renamed out of ${total}. Failed on “${name}”.`,
@@ -200,6 +203,7 @@ const TEXTS = {
       "into-itself": "A folder cannot be moved into itself.",
       "not-found": "Folder not found.",
       "not-empty": "The folder is not empty: delete its files and subfolders first.",
+      hidden: "This folder exists, but you are not allowed to see it. Its rights can be changed in Studio.",
     },
     invalidName: {
       empty: "The name is empty.",

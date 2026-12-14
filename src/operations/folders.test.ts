@@ -1,8 +1,8 @@
 import { ApiError } from "../api/http";
 import { getIdentity } from "../api/accessors";
-import { createCollection, deleteCollection, getCollectionFiles, updateCollection } from "../api/collections";
+import { createCollection, deleteCollection, getCollectionFiles, listAllCollections, listCollections, updateCollection } from "../api/collections";
 import { buildTree, findNode, type CollectionSummary } from "../tree";
-import { createFolder, deleteFolder, OperationError, renameFolder } from "./folders";
+import { createFolder, deleteFolder, ensureFolder, OperationError, renameFolder } from "./folders";
 
 jest.mock("../api/accessors");
 jest.mock("../api/collections");
@@ -74,6 +74,79 @@ describe("createFolder", () => {
     await createFolder(W, t, findNode(t, ["RH"])!, "Paie");
     expect(create).toHaveBeenCalledWith(W, { name: "/RH/Paie", accessorIds: [], adminIds: [] });
     expect(identity).not.toHaveBeenCalled();
+  });
+});
+
+describe("ensureFolder", () => {
+  const visible = listCollections as jest.Mock;
+  const all = listAllCollections as jest.Mock;
+  const platform = (seen: CollectionSummary[], hidden: CollectionSummary[] = []): void => {
+    visible.mockResolvedValue(seen);
+    all.mockResolvedValue([...seen, ...hidden]);
+  };
+  const node = (path: string[], collection: CollectionSummary | null = null) => ({ name: path[path.length - 1], path, collection, children: [] });
+  const RH = col("rh", "/RH", { accessorIds: ["g1"], adminIds: ["g2"] });
+
+  beforeEach(() => {
+    identity.mockResolvedValue({ userId: "moi", everyoneId: "plateforme" });
+    create.mockImplementation(async (_url, input) => ({ ...input, id: `new ${input.name}`, mediumCount: 0 }));
+  });
+
+  it("rend le dossier présent sans rien créer", async () => {
+    platform([RH]);
+    expect(await ensureFolder(W, node(["RH"], RH))).toEqual({ folder: RH, restored: false });
+    // Recréé entre-temps par quelqu'un d'autre : l'identifiant a changé, pas le chemin.
+    expect(await ensureFolder(W, node(["RH"], col("ancien", "/RH")))).toEqual({ folder: RH, restored: false });
+    expect(await ensureFolder(W, node(["RH"]))).toEqual({ folder: RH, restored: false });
+    expect(create).not.toHaveBeenCalled();
+    expect(all).not.toHaveBeenCalled();
+  });
+
+  it("suit un dossier renommé ou déplacé depuis l'affichage, sans recréer l'ancien", async () => {
+    const renamed = { ...RH, name: "/Ressources" };
+    platform([renamed]);
+    expect(await ensureFolder(W, node(["RH"], RH))).toEqual({ folder: renamed, restored: false });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("recrée à la racine un dossier renommé dans Studio en laissant ses sous-dossiers : lisible par tous", async () => {
+    platform([col("rh", "/Ressources"), col("c", "/RH/Contrats")]);
+    expect(await ensureFolder(W, node(["RH"]))).toMatchObject({ folder: { id: "new /RH" }, restored: true });
+    expect(create.mock.calls).toEqual([[W, { name: "/RH", accessorIds: ["plateforme"], adminIds: [] }]]);
+  });
+
+  it("recrée un dossier supprimé, ou dont le nom a perdu son « / », avec les droits de son parent", async () => {
+    const contrats = col("c", "/RH/Contrats");
+    for (const others of [[], [col("c", "Contrats")]]) {
+      create.mockClear();
+      platform([RH, ...others]);
+      expect((await ensureFolder(W, node(["RH", "Contrats"], contrats))).restored).toBe(true);
+      expect(create.mock.calls).toEqual([[W, { name: "/RH/Contrats", accessorIds: ["g1"], adminIds: ["g2"] }]]);
+    }
+  });
+
+  it("recrée aussi les parents manquants, du plus haut au plus bas, et prend les droits d'un parent caché", async () => {
+    platform([col("x", "/A/B/C/D")]);
+    await ensureFolder(W, node(["A", "B", "C"]));
+    expect(create.mock.calls.map(([, input]) => [input.name, input.accessorIds])).toEqual([["/A", ["plateforme"]], ["/A/B", ["plateforme"]], ["/A/B/C", ["plateforme"]]]);
+    create.mockClear();
+    platform([col("x", "/Secret/B/C")], [col("s", "/Secret", { accessorIds: ["direction"] })]);
+    await ensureFolder(W, node(["Secret", "B"]));
+    expect(create.mock.calls).toEqual([[W, { name: "/Secret/B", accessorIds: ["direction"], adminIds: [] }]]);
+  });
+
+  it("ne recrée pas un dossier qui existe mais que la personne ne peut pas voir", async () => {
+    platform([col("c", "/RH/Contrats")], [RH]);
+    expect(await reason(ensureFolder(W, node(["RH"])))).toMatchObject({ reason: "hidden" });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("ne crée rien si la liste complète est refusée", async () => {
+    const err = new ApiError(403, "no");
+    visible.mockResolvedValue([]);
+    all.mockRejectedValue(err);
+    expect(await reason(ensureFolder(W, node(["RH"])))).toBe(err);
+    expect(create).not.toHaveBeenCalled();
   });
 });
 

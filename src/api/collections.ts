@@ -241,8 +241,8 @@ const requireSummary = (raw: unknown): CollectionSummary => {
   return summary;
 };
 
-/** Collections visibles par le lecteur : pages de 500 triées par nom, suivies par `cursor`. */
-export async function listCollections(webUrl: string, options: FetchOptions = {}): Promise<CollectionSummary[]> {
+/** Pages de 500 triées par nom, suivies par `cursor`. */
+async function readCollections(url: string, options: FetchOptions): Promise<CollectionSummary[]> {
   const result: CollectionSummary[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -250,7 +250,7 @@ export async function listCollections(webUrl: string, options: FetchOptions = {}
     if (cursor) {
       query.set("cursor", cursor);
     }
-    const payload = await getJson(`${apiRoot(webUrl)}?${query}`, options);
+    const payload = await getJson(`${url}?${query}`, options);
     const entries = isObject(payload) && Array.isArray(payload.entries) ? payload.entries : [];
     for (const entry of entries) {
       const summary = toSummary(entry);
@@ -265,6 +265,12 @@ export async function listCollections(webUrl: string, options: FetchOptions = {}
   }
   return result;
 }
+
+/** Collections visibles par le lecteur. */
+export const listCollections = (webUrl: string, options: FetchOptions = {}): Promise<CollectionSummary[]> => readCollections(apiRoot(webUrl), options);
+
+/** Toutes les collections, comme « Toutes les collections » dans Studio : même celles que la personne ne peut pas voir. */
+export const listAllCollections = (webUrl: string): Promise<CollectionSummary[]> => readCollections(`${apiRoot(webUrl)}/all`, {});
 
 export async function canManageFiles(webUrl: string): Promise<boolean> {
   try {

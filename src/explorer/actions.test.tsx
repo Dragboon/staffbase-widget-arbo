@@ -7,9 +7,9 @@ import { addEntries, canManageFiles, getCollectionFiles, listCollections, remove
 import { ApiError } from "../api/http";
 import { deleteMedium, getUsage, getVersions, replaceMedium } from "../api/media";
 import { moveFile, uploadFiles, type UploadReport } from "../operations/files";
-import { createFolder, deleteFolder, OperationError, renameFolder } from "../operations/folders";
+import { createFolder, deleteFolder, ensureFolder, OperationError, renameFolder } from "../operations/folders";
 import { readRights, saveRights } from "../operations/rights";
-import type { CollectionSummary } from "../tree";
+import { joinPath, type CollectionSummary } from "../tree";
 import { expectNeutralButtons } from "../../test/neutral-buttons";
 
 jest.mock("../api/accessors");
@@ -21,6 +21,7 @@ jest.mock("../operations/rights");
 jest.mock("../operations/folders", () => ({
   ...jest.requireActual("../operations/folders"),
   createFolder: jest.fn(),
+  ensureFolder: jest.fn(),
   renameFolder: jest.fn(),
   deleteFolder: jest.fn(),
 }));
@@ -47,6 +48,8 @@ beforeEach(() => {
   jest.mocked(listCollections).mockResolvedValue(COLLECTIONS);
   jest.mocked(getCollectionFiles).mockImplementation(async (_url, id) => ({ files: id === "rh" ? [file("Note.pdf")] : [], unrecognized: 0, sampleKeys: [] }));
   jest.mocked(canManageFiles).mockResolvedValue(true);
+  // Dossier présent : rendu tel quel ; manquant : recréé à son chemin.
+  jest.mocked(ensureFolder).mockImplementation(async (_url, node) => ({ folder: node.collection ?? collection("neuf", joinPath(node.path)), restored: !node.collection }));
   // Écritures réussies par défaut, comme les vraies fonctions (promesses).
   jest.mocked(moveFile).mockResolvedValue(true);
   jest.mocked(addEntries).mockResolvedValue();
@@ -116,7 +119,7 @@ describe("Management from the explorer", () => {
     expect(canManageFiles).not.toHaveBeenCalled();
   });
 
-  it("offers « Nouveau dossier » at the root without a collection, but nothing on a folder the reader cannot see", async () => {
+  it("offers « Nouveau dossier » at the root without a collection, and every command but the deletion on a missing folder", async () => {
     jest.mocked(listCollections).mockResolvedValue([collection("contrats", "/RH/Contrats")]);
     render(<Explorer webUrl={WEB_URL} />);
 
@@ -129,9 +132,122 @@ describe("Management from the explorer", () => {
     expect(studio).toHaveAttribute("rel", "noopener noreferrer");
 
     fireEvent.click(screen.getByRole("button", { name: "Dossier RH" }));
-    expect(screen.queryByRole("button", { name: /: actions$/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Nouveau dossier" })).toBeNull();
-    expect(screen.queryByLabelText("Déposer des fichiers")).toBeNull();
+    expect(commands()).toEqual(["Déposer des fichiers", "Nouveau sous-dossier", "Dossier", "Studio"]);
+    const menu = screen.getByRole("button", { name: "Dossier « RH » : actions" });
+    fireEvent.click(menu);
+    expect(labels(menu.parentElement as HTMLElement)).toEqual(["Dossier ▾", "Renommer", "Déplacer", "Gérer les droits"]);
+  });
+
+  describe("folder missing on the platform (deleted or renamed in Studio)", () => {
+    const CONTRATS = collection("contrats", "/RH/Contrats");
+    const a = new File(["a"], "a.pdf");
+
+    /** « RH » ouvert : sa collection a disparu, son sous-dossier est resté. */
+    async function openMissing(): Promise<void> {
+      jest.mocked(listCollections).mockResolvedValue([CONTRATS, collection("finance", "/Finance", 1)]);
+      render(<Explorer webUrl={WEB_URL} />);
+      await screen.findByRole("button", { name: "Nouveau dossier" });
+      openRow("RH");
+      // Affiché, pas recréé : seule une action le recrée.
+      expect(ensureFolder).not.toHaveBeenCalled();
+    }
+
+    it("is created again by an upload, which goes into it and says so", async () => {
+      jest.mocked(uploadFiles).mockResolvedValue({ added: ["a"], failed: [] });
+      await openMissing();
+      fireEvent.change(screen.getByLabelText("Déposer des fichiers"), { target: { files: [a] } });
+      await waitFor(() => expect(status()).toHaveTextContent("Le dossier « /RH » n'existait plus : il a été recréé. 1 fichier déposé."));
+      expect(ensureFolder).toHaveBeenCalledWith(WEB_URL, expect.objectContaining({ path: ["RH"], collection: null }));
+      expect(uploadFiles).toHaveBeenCalledWith(WEB_URL, expect.objectContaining({ id: "neuf", name: "/RH" }), [a], expect.any(Function));
+
+      // L'annonce ne revient pas à l'opération suivante.
+      jest.mocked(ensureFolder).mockResolvedValue({ folder: collection("neuf", "/RH"), restored: false });
+      fireEvent.drop(document.querySelector(".dex-main") as Element, { dataTransfer: { files: [a], types: ["Files"] } });
+      await waitFor(() => expect(uploadFiles).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(status()).toHaveTextContent("1 fichier déposé."));
+      expect(status()).not.toHaveTextContent("recréé");
+    });
+
+    it("is created again before a subfolder, a rename or a change of rights", async () => {
+      jest.mocked(createFolder).mockResolvedValue(collection("paie", "/RH/Paie"));
+      jest.mocked(renameFolder).mockResolvedValue({ done: 2, failed: null, skipped: 0 });
+      jest.mocked(readRights).mockResolvedValue({ view: { mode: "all", people: [] }, manage: { mode: "none", people: [] } });
+      await openMissing();
+
+      fireEvent.click(screen.getByRole("button", { name: "Nouveau sous-dossier" }));
+      let dialog = screen.getByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Paie" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Créer" }));
+      await waitFor(() => expect(status()).toHaveTextContent("il a été recréé. Dossier « /RH/Paie » créé."));
+      expect(jest.mocked(ensureFolder).mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(createFolder).mock.invocationCallOrder[0]);
+
+      chooseOnFolder("RH", "Gérer les droits");
+      await screen.findByRole("dialog", { name: "Droits de « RH »" });
+      expect(readRights).toHaveBeenCalledWith(WEB_URL, "neuf");
+      expect(status()).toHaveTextContent("Le dossier « /RH » n'existait plus : il a été recréé.");
+      fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+
+      chooseOnFolder("RH", "Renommer");
+      dialog = screen.getByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Ressources" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Renommer" }));
+      await waitFor(() => expect(status()).toHaveTextContent("il a été recréé. 2 dossiers renommés."));
+      expect(renameFolder).toHaveBeenCalledWith(WEB_URL, expect.anything(), ["RH"], ["Ressources"]);
+    });
+
+    it("can receive a file moved from another folder", async () => {
+      jest.mocked(getCollectionFiles).mockResolvedValue({ files: [file("Note.pdf")], unrecognized: 0, sampleKeys: [] });
+      await openMissing();
+      fireEvent.click(within(treeitem("Finance")).getByText("Finance"));
+      await screen.findByRole("link", { name: /^Note\.pdf/ });
+      choose("Note.pdf", "Déplacer");
+      const dialog = screen.getByRole("dialog");
+      expect(labels(dialog)).toEqual(["/RH", "/RH/Contrats", "Annuler"]);
+      fireEvent.click(within(dialog).getByRole("button", { name: "/RH" }));
+      await waitFor(() => expect(status()).toHaveTextContent("il a été recréé. Fichier déplacé vers « /RH »."));
+      expect(moveFile).toHaveBeenCalledWith(WEB_URL, "Notepdf", "finance", "neuf");
+    });
+
+    it("is left alone, with the reason, when it exists but the person cannot see it; a subfolder can still be created", async () => {
+      jest.mocked(ensureFolder).mockRejectedValue(new OperationError("hidden"));
+      jest.mocked(createFolder).mockResolvedValue(collection("paie", "/RH/Paie"));
+      await openMissing();
+      fireEvent.change(screen.getByLabelText("Déposer des fichiers"), { target: { files: [a] } });
+      await waitFor(() => expect(status()).toHaveTextContent("Ce dossier existe, mais vous n'avez pas le droit de le voir. Ses droits se changent dans Studio."));
+      expect(uploadFiles).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Nouveau sous-dossier" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Paie" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Créer" }));
+      await waitFor(() => expect(status()).toHaveTextContent("Dossier « /RH/Paie » créé."));
+    });
+
+    it("does not rename a folder someone has moved since it was displayed: the new path starts from the old place", async () => {
+      await openRh();
+      const moved = collection("rh", "/Finance/RH", 2);
+      jest.mocked(listCollections).mockResolvedValue([collection("finance", "/Finance"), moved]);
+      jest.mocked(ensureFolder).mockResolvedValue({ folder: moved, restored: false });
+      chooseOnFolder("RH", "Renommer");
+      const dialog = screen.getByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Nom du dossier"), { target: { value: "Ressources" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Renommer" }));
+      await waitFor(() => expect(status()).toHaveTextContent("Dossier introuvable."));
+      expect(renameFolder).not.toHaveBeenCalled();
+    });
+
+    it("follows a folder renamed since it was displayed, and keeps it open", async () => {
+      jest.mocked(uploadFiles).mockResolvedValue({ added: ["a"], failed: [] });
+      await openRh();
+      const renamed = collection("rh", "/Ressources", 2);
+      jest.mocked(listCollections).mockResolvedValue([renamed]);
+      jest.mocked(ensureFolder).mockResolvedValue({ folder: renamed, restored: false });
+      fireEvent.change(screen.getByLabelText("Déposer des fichiers"), { target: { files: [a] } });
+      await waitFor(() => expect(status()).toHaveTextContent("1 fichier déposé."));
+      expect(uploadFiles).toHaveBeenCalledWith(WEB_URL, renamed, [a], expect.any(Function));
+      expect(screen.getByRole("heading", { name: "Ressources" })).toBeInTheDocument();
+      expect(status()).not.toHaveTextContent("recréé");
+    });
   });
 
   it("creates a folder in the current folder, then reloads the folders", async () => {
@@ -446,12 +562,11 @@ describe("Management from the explorer", () => {
     expectNeutralButtons(screen.getByTestId("document-explorer"));
     first.unmount();
 
-    // Dossier intermédiaire sans collection.
+    // Racine réglée sur un dossier qui manque : il se recrée comme les autres.
     jest.mocked(listCollections).mockResolvedValue([collection("a26", "/Achats/2026")]);
-    const second = render(<Explorer webUrl={WEB_URL} />);
-    fireEvent.click(await screen.findByRole("button", { name: /^Dossier Achats/ }));
-    await screen.findByRole("link", { name: "Gérer les droits dans Studio" });
-    expect(commands()).toEqual(["Studio"]);
+    const second = render(<Explorer webUrl={WEB_URL} rootPath="/Achats" />);
+    await screen.findByRole("button", { name: "Nouveau sous-dossier" });
+    expect(commands()).toEqual(["Déposer des fichiers", "Nouveau sous-dossier", "Dossier", "Studio"]);
     second.unmount();
 
     // Racine de l'explorateur avec collection : la renommer ou la supprimer casserait le réglage de la page.
@@ -596,15 +711,15 @@ describe("Management from the explorer", () => {
       expect(menu("RH")).toHaveStyle({ left: `${window.innerWidth - 200}px`, top: `${window.innerHeight - 150}px` });
     });
 
-    it("only creates at the explorer's root, and leaves the browser's menu where there is nothing to offer", async () => {
+    it("only creates at the explorer's root, does not delete a missing folder, and leaves readers the browser's menu", async () => {
       jest.mocked(listCollections).mockResolvedValue([collection("a26", "/Achats/2026")]);
       const { unmount } = render(<Explorer webUrl={WEB_URL} />);
       await screen.findByRole("button", { name: "Nouveau dossier" });
       fireEvent.contextMenu(label("Tous les dossiers"));
       expect(labels(menu("Tous les dossiers"))).toEqual(["Nouveau dossier"]);
       fireEvent(menu("Tous les dossiers"), new Event("close"));
-      expect(fireEvent.contextMenu(label("Achats"))).toBe(true);
-      expect(screen.queryByRole("dialog")).toBeNull();
+      fireEvent.contextMenu(label("Achats"));
+      expect(labels(menu("Achats"))).toEqual(["Nouveau sous-dossier", "Renommer", "Déplacer", "Gérer les droits"]);
       unmount();
 
       jest.mocked(canManageFiles).mockResolvedValue(false);
@@ -767,10 +882,10 @@ describe("Management from the explorer", () => {
     expect(pane).toHaveClass("dex-drop");
     expect(drop()).toBe(true);
     expect(pane).not.toHaveClass("dex-drop");
-    expect(uploadFiles).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(uploadFiles).toHaveBeenCalledTimes(1));
     expect(uploadFiles).toHaveBeenCalledWith(WEB_URL, RH, [a], expect.any(Function));
 
-    // Zone inactive : opération en cours, recherche, dossier sans collection. Le fichier n'est ni déposé ni ouvert.
+    // Zone inactive : opération en cours, recherche, racine sans collection. Le fichier n'est ni déposé ni ouvert.
     expect(drop()).toBe(true);
     await act(async () => finish({ added: ["m1"], failed: [] }));
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "note" } });
@@ -950,6 +1065,7 @@ describe("Management from the explorer", () => {
     act(() => (document.activeElement as HTMLElement).blur());
     expect(document.body).toHaveFocus();
     drop();
+    await waitFor(() => expect(uploadFiles).toHaveBeenCalledTimes(1));
     await act(async () => finish({ added: ["m1"], failed: [] }));
     await waitFor(() => expect(status()).toHaveTextContent("1 fichier déposé."));
     expect(document.body).toHaveFocus();
@@ -957,6 +1073,7 @@ describe("Management from the explorer", () => {
     act(() => screen.getByRole("button", { name: "Nouveau sous-dossier" }).focus());
     drop();
     act(() => screen.getByRole("searchbox").focus());
+    await waitFor(() => expect(uploadFiles).toHaveBeenCalledTimes(2));
     await act(async () => finish({ added: ["m1"], failed: [] }));
     await waitFor(() => expect(status()).toHaveTextContent("1 fichier déposé."));
     expect(screen.getByRole("searchbox")).toHaveFocus();

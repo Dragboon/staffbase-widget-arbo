@@ -1,6 +1,6 @@
 import { ApiError, getJson, send } from "./http";
 import {
-  addEntries, canManageFiles, createCollection, deleteCollection, entriesOf, getCollectionFiles, listCollections,
+  addEntries, canManageFiles, createCollection, deleteCollection, entriesOf, getCollectionFiles, listAllCollections, listCollections,
   normalizeEntries, normalizeEntry, removeEntries, safeUrl, updateCollection,
 } from "./collections";
 
@@ -143,6 +143,11 @@ describe("listCollections", () => {
       cursor: "",
     });
     expect(await listCollections(W)).toEqual([{ id: "c2", name: "/N", accessorIds: ["u1"], adminIds: [], mediumCount: 0 }]);
+  });
+  it("listAllCollections lit aussi celles que la personne ne peut pas voir", async () => {
+    getMock.mockResolvedValueOnce({ entries: [col("c1", "/A")] });
+    expect((await listAllCollections(W)).map((c) => c.id)).toEqual(["c1"]);
+    expect(getMock).toHaveBeenCalledWith(`${W}/api/medialibrary/collections/all?limit=500&sortBy=collectionNameAsc`, {});
   });
   it("s'arrête après 20 pages", async () => {
     getMock.mockResolvedValue({ entries: [], cursor: "again" });
