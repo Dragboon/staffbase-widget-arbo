@@ -30,6 +30,11 @@ describe("Button styles", () => {
     expect(BUTTON_CSS).toMatch(/\.dex-btn:hover[^{]*\.dex-btn:focus[^{]*\.dex-btn:active[^{]*\{[^}]*background:[^;}]*!important/);
   });
 
+  it("highlights a focused button for the keyboard only, not the one a dialog focuses when it opens", () => {
+    expect(BUTTON_CSS).toMatch(/\.dex-btn:focus-visible[^{]*\{background:/);
+    expect(BUTTON_CSS).not.toMatch(/\.dex-btn:focus(?!-visible)/);
+  });
+
   it("uses the platform button colours, with today's colours as fallback", () => {
     expect(BUTTON_CSS).toContain("var(--sb-background-button-critical-vivid, #A32D2D)");
     expect(BUTTON_CSS).toContain("var(--sb-background-button-primary-vivid,");
