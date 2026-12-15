@@ -4,7 +4,7 @@
  */
 import React, { HTMLAttributes, MouseEvent, ReactElement, ReactNode, RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { searchAccessors } from "../api/accessors";
+import { getIdentity, searchAccessors, type Identity } from "../api/accessors";
 import { addEntries, canManageFiles, listCollections, removeEntries, type CollectionFile } from "../api/collections";
 import { ApiError } from "../api/http";
 import { deleteMedium, getUsage, getVersions, replaceMedium } from "../api/media";
@@ -63,7 +63,14 @@ export type Navigation = {
 };
 
 export type Manager = {
+  /** Accès aux Fichiers de Studio, personne identifiée, gestion permise par le bloc. */
   canManage: boolean;
+  /**
+   * Commandes offertes sur `node`, comme Studio : la personne est administratrice, ou la liste « Gérer » contient son
+   * identifiant, tous les utilisateurs ou un de ses groupes. Un dossier manquant est jugé sur le plus proche dossier
+   * au-dessus de lui ; sans dossier au-dessus, il se crée.
+   */
+  manages(node: FolderNode): boolean;
   busy: boolean;
   notice: ReactNode;
   dialog: ReactNode;
@@ -101,7 +108,7 @@ export function useManager(
   title: RefObject<HTMLElement | null>,
 ): Manager {
   const t = texts(pageLanguage);
-  const [granted, setGranted] = useState(false);
+  const [identity, setIdentity] = useState<Identity | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<ReactNode>(null);
   const [dialog, setDialog] = useState<ReactNode>(null);
@@ -112,8 +119,10 @@ export function useManager(
   useEffect(() => {
     let live = true;
     void (async () => {
-      if (webUrl && allowEdit !== "false" && (await canManageFiles(webUrl)) && live) {
-        setGranted(true);
+      if (webUrl && allowEdit !== "false" && (await canManageFiles(webUrl))) {
+        // Sans identité, pas de gestion : on ne saurait pas quels dossiers la personne gère.
+        const me = await getIdentity(webUrl).catch(() => null);
+        if (live) setIdentity(me);
       }
     })();
     return () => {
@@ -261,8 +270,22 @@ export function useManager(
     });
   };
 
+  const canManage = identity !== null && allowEdit !== "false";
+  const manages = (node: FolderNode): boolean => {
+    if (!canManage) {
+      return false;
+    }
+    let folder = node.collection;
+    for (let n = node.path.length - 1; !folder && n > 0; n--) {
+      folder = findNode(current(), node.path.slice(0, n))?.collection ?? null;
+    }
+    const { userId, everyoneId, admin, groupIds } = identity;
+    return !folder || admin || folder.adminIds.some((id) => id === userId || id === everyoneId || groupIds.includes(id));
+  };
+
   return {
-    canManage: granted && allowEdit !== "false",
+    canManage,
+    manages,
     busy,
     notice,
     dialog,
@@ -457,7 +480,7 @@ function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create
     );
   // Ni le dossier, ni ses descendants, ni son parent actuel (rien à déplacer : renameFolder le refuserait).
   const targets = (): FolderNode[] =>
-    descendants(m.tree().root).filter((f) => !samePath(f.path.slice(0, node.path.length), node.path) && !samePath(f.path, parent));
+    descendants(m.tree().root).filter((f) => !samePath(f.path.slice(0, node.path.length), node.path) && !samePath(f.path, parent) && m.manages(f));
   const move = (): void =>
     m.show(
       <FolderPickerDialog
@@ -513,7 +536,7 @@ function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create
 
 /** Menu du clic droit (ou de la touche Menu) sur un dossier ; pour un lecteur, celui du navigateur. */
 export function openFolderMenu(m: Manager, node: FolderNode, isRoot: boolean, e: MouseEvent): void {
-  if (!m.canManage || m.busy) {
+  if (!m.manages(node) || m.busy) {
     return;
   }
   const { create, others } = folderCommands(m, node, isRoot);
@@ -576,7 +599,7 @@ export function FileActions({ m, file, folder }: { m: Manager; file: CollectionF
       <FolderPickerDialog
         lang={lang}
         title={title}
-        folders={descendants(m.tree().root).filter((f) => f.path.length > 0 && f.collection?.id !== folder.id)}
+        folders={descendants(m.tree().root).filter((f) => f.path.length > 0 && f.collection?.id !== folder.id && m.manages(f))}
         onCancel={m.close}
         onPick={(target) =>
           m.run(async () => {

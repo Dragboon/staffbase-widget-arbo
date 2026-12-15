@@ -12,7 +12,7 @@ const folder = (accessorIds: string[], adminIds: string[]) => ({ id: "rh", name:
 
 beforeEach(() => {
   jest.resetAllMocks();
-  jest.mocked(getIdentity).mockResolvedValue({ userId: "moi", everyoneId: "tous" });
+  jest.mocked(getIdentity).mockResolvedValue({ userId: "moi", everyoneId: "tous", admin: false, groupIds: [] });
   jest.mocked(getAccessors).mockImplementation(async (_url, ids) => ids.map(person));
 });
 
@@ -29,7 +29,7 @@ describe("readRights", () => {
   it("rend la même liste à un autre utilisateur", async () => {
     jest.mocked(listCollections).mockResolvedValue([folder(["moi", "tous"], ["moi"])]);
     const { userId: first, ...mine } = await readRights(W, "rh");
-    jest.mocked(getIdentity).mockResolvedValue({ userId: "collègue", everyoneId: "tous" });
+    jest.mocked(getIdentity).mockResolvedValue({ userId: "collègue", everyoneId: "tous", admin: false, groupIds: [] });
     const { userId: second, ...theirs } = await readRights(W, "rh");
     expect([first, second]).toEqual(["moi", "collègue"]);
     expect(theirs).toEqual(mine);

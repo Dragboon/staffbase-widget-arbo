@@ -14,6 +14,10 @@ export interface Identity {
   userId: string;
   /** La plateforme : dans les droits d'un dossier, « Tous les utilisateurs ». */
   everyoneId: string;
+  /** Droit `ACCESS_ADMIN_SETTINGS` : Studio laisse gérer toutes les collections. */
+  admin: boolean;
+  /** Groupes de la personne. */
+  groupIds: string[];
 }
 
 type Json = Record<string, unknown>;
@@ -23,12 +27,17 @@ const api = (webUrl: string): string => `${webUrl.replace(/\/+$/, "")}/api`;
 const isId = (v: unknown): v is string => typeof v === "string" && ID_PATTERN.test(v);
 
 export async function getIdentity(webUrl: string): Promise<Identity> {
-  const payload = (await getJson(`${new URL(webUrl).origin}/auth/discover`)) as { user?: Json } | null;
-  const { id, branchID } = payload?.user ?? {};
+  const payload = (await getJson(`${new URL(webUrl).origin}/auth/discover`)) as { user?: Json; rights?: unknown } | null;
+  const { id, branchID, groupIDs } = payload?.user ?? {};
   if (!isId(id) || !isId(branchID)) {
     throw new ApiError(502, "Utilisateur ou plateforme absent de /auth/discover");
   }
-  return { userId: id, everyoneId: branchID };
+  return {
+    userId: id,
+    everyoneId: branchID,
+    admin: Array.isArray(payload?.rights) && payload.rights.includes("ACCESS_ADMIN_SETTINGS"),
+    groupIds: Array.isArray(groupIDs) ? groupIDs.filter(isId) : [],
+  };
 }
 
 /** Les 25 premiers utilisateurs et groupes dont le nom répond à `query`. */

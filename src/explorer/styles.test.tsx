@@ -3,10 +3,12 @@ import { fireEvent, render, screen } from "@testing-library/react";
 
 import { Explorer } from "./explorer";
 import { BUTTON_CSS, RESET_PROPERTIES } from "./styles";
+import { getIdentity } from "../api/accessors";
 import { canManageFiles, getCollectionFiles, listCollections, type CollectionFile } from "../api/collections";
 import type { CollectionSummary } from "../tree";
 import { expectNeutralButtons } from "../../test/neutral-buttons";
 
+jest.mock("../api/accessors");
 jest.mock("../api/collections");
 jest.mock("../api/media");
 jest.mock("../operations/files");
@@ -44,6 +46,7 @@ describe("Button styles", () => {
     jest.mocked(listCollections).mockResolvedValue([collection("rh", "/RH", 1)]);
     jest.mocked(getCollectionFiles).mockResolvedValue({ files: [note], unrecognized: 0, sampleKeys: [] });
     jest.mocked(canManageFiles).mockResolvedValue(true);
+    jest.mocked(getIdentity).mockResolvedValue({ userId: "moi", everyoneId: "tous", admin: true, groupIds: [] });
     render(<Explorer webUrl={WEB_URL} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Dossier RH/ }));
     await screen.findByRole("link", { name: /^Note\.pdf/ });

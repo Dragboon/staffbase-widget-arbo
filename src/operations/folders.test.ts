@@ -54,7 +54,7 @@ describe("createFolder", () => {
 
   it("à la racine : lisible par tous, géré par le seul créateur (ajouté par la plateforme)", async () => {
     const t = buildTree([], []);
-    identity.mockResolvedValue({ userId: "moi", everyoneId: "plateforme" });
+    identity.mockResolvedValue({ userId: "moi", everyoneId: "plateforme", admin: false, groupIds: [] });
     create.mockResolvedValue(col("n", "/A"));
     await createFolder(W, t, t.root, "A");
     expect(create).toHaveBeenCalledWith(W, { name: "/A", accessorIds: ["plateforme"], adminIds: [] });
@@ -88,7 +88,7 @@ describe("ensureFolder", () => {
   const RH = col("rh", "/RH", { accessorIds: ["g1"], adminIds: ["g2"] });
 
   beforeEach(() => {
-    identity.mockResolvedValue({ userId: "moi", everyoneId: "plateforme" });
+    identity.mockResolvedValue({ userId: "moi", everyoneId: "plateforme", admin: false, groupIds: [] });
     create.mockImplementation(async (_url, input) => ({ ...input, id: `new ${input.name}`, mediumCount: 0 }));
   });
 

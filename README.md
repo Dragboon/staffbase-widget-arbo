@@ -58,12 +58,12 @@ Si un lecteur voit « /RH/Contrats » mais pas « /RH », « RH » s'affiche et 
 Gestion
 -------
 
-Quand « Permettre la gestion » est actif, les personnes qui ont accès à Studio > Fichiers voient en plus :
+Quand « Permettre la gestion » est actif, les personnes qui ont accès à Studio > Fichiers voient en plus, sur les dossiers qu'elles gèrent :
 
 - **Dossiers** : une barre d'outils au-dessus de la liste agit sur le dossier ouvert. Dans un dossier : « Déposer des fichiers » (plusieurs à la fois, ou par glisser-déposer n'importe où sur le dossier ouvert), « Nouveau sous-dossier » et le menu « Dossier » (renommer, déplacer, gérer les droits, supprimer un dossier vide). Un **clic droit** sur un dossier, dans l'arbre ou dans la liste, offre les mêmes commandes sans l'ouvrir, sauf le dépôt (au clavier : touche Menu ou Maj+F10). Le dossier racine de l'explorateur ne se renomme, ne se déplace et ne se supprime pas (c'est le réglage « Dossier racine » du bloc).
 - **Fichiers** : menu « ⋯ » de chaque ligne : déplacer, copier vers un autre dossier, retirer du dossier, nouvelle version avec une note, historique des versions, supprimer de la plateforme (la fenêtre liste d'abord les pages qui utilisent le fichier).
 
-Toute action destructrice demande une confirmation. Le widget ne connaît pas les groupes du lecteur : il propose les actions à toute personne qui a accès aux Fichiers, et **la plateforme applique les droits dossier par dossier**. En cas de refus, le message « Vous n'avez pas le droit de modifier ce dossier. » s'affiche.
+Toute action destructrice demande une confirmation. **Gérer un dossier**, comme dans Studio : avoir le droit d'administration (`ACCESS_ADMIN_SETTINGS`), ou figurer dans sa liste « Gérer », directement, par un de ses groupes ou par « Tous les utilisateurs ». Un dossier manquant se juge sur le plus proche dossier au-dessus de lui ; tout en haut, « Nouveau dossier » reste offert à qui a accès aux Fichiers. Sur un dossier qu'elle ne gère pas, la personne ne fait que consulter, et seuls les dossiers qu'elle gère lui sont proposés comme destination. La plateforme reste juge : en cas de refus, le message « Vous n'avez pas le droit de modifier ce dossier. » s'affiche.
 
 **Les droits ne sont pas hérités.** Chaque dossier a les siens, fixés à sa création :
 
@@ -94,6 +94,7 @@ Le widget fait ces appels depuis la même origine que l'app, avec les cookies de
 | Droit de gestion | `GET /api/medialibrary/discover` | `discoverRights` contient `ACCESS_FILE_MANAGER`. |
 | Jeton CSRF | `GET /auth/discover` | `csrfToken`. |
 | Droits : tous les utilisateurs | `GET /auth/discover` | `user.branchID`, placé dans `accessorIds` ou `adminIds`, vaut « Tous les utilisateurs » dans Studio (constaté le 14/12/2026). |
+| Qui gère un dossier | `GET /auth/discover` | `rights` (contient `ACCESS_ADMIN_SETTINGS` pour un administrateur, constaté le 15/12/2026) et `user.groupIDs`, lus par Studio pour la même règle ; `groupIDs` est absent pour un compte sans groupe, non vérifié pour un membre de groupe. |
 | Droits : chercher, nommer | `GET /api/search?types=user,adminUserGroup&q=…`, `GET /api/profiles/public/{id}`, `GET /api/groups/{id}` | Routes de Studio (constaté le 14/12/2026) ; un identifiant de groupe n'a pas de profil (404), et inversement. |
 | Créer, renommer, supprimer une collection | `POST /api/medialibrary/collections`, `PUT …/{id}` (`name`, `accessorIds`, `adminIds` obligatoires), `DELETE …/{id}` | « / » accepté et conservé ; noms non uniques ; nom de plus de 200 caractères refusé (400) ; le créateur est ajouté à `accessorIds` et `adminIds` ; supprimer une collection garde ses fichiers. |
 | Ajouter / retirer des fichiers | `POST …/{id}/entries`, `POST …/{id}/entries/delete` | Ajout idempotent. |
@@ -115,6 +116,7 @@ Limites connues
 - Renommer, déplacer ou supprimer un dossier qui a un doublon ne touche pas le doublon : il reprend l'ancien chemin et y réapparaît comme dossier.
 - Un dossier sans sous-dossier, supprimé dans Studio ou dont le nom y perd son « / », disparaît de l'explorateur sans laisser de trace : il n'est recréé que depuis une page qui l'affichait encore.
 - Le créateur d'un dossier en devient lecteur et gestionnaire, en plus des droits fixés à la création.
+- Renommer ou déplacer un dossier dont un sous-dossier est géré par d'autres s'arrête sur ce sous-dossier (refus de la plateforme) ; « Réessayer » n'y change rien.
 - Un dépôt dont le classement dans le dossier échoue laisse le fichier sur la plateforme, sans dossier ; le déposer à nouveau le crée en double.
 - Supprimer un fichier le retire de toutes les pages et collections.
 - Studio continue d'afficher les collections en liste plate.

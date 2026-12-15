@@ -8,10 +8,12 @@ const getMock = getJson as jest.Mock;
 beforeEach(() => jest.resetAllMocks());
 
 describe("getIdentity", () => {
-  it("lit la personne et la plateforme, quel que soit le chemin de l'app", async () => {
+  it("lit la personne, la plateforme, les groupes et le droit d'administration, quel que soit le chemin de l'app", async () => {
     getMock.mockResolvedValueOnce({ user: { id: "moi", branchID: "plateforme" } });
-    expect(await getIdentity(`${W}/intranet`)).toEqual({ userId: "moi", everyoneId: "plateforme" });
+    expect(await getIdentity(`${W}/intranet`)).toEqual({ userId: "moi", everyoneId: "plateforme", admin: false, groupIds: [] });
     expect(getMock).toHaveBeenCalledWith(`${W}/auth/discover`);
+    getMock.mockResolvedValueOnce({ user: { id: "moi", branchID: "plateforme", groupIDs: ["g1", "a/b", 3] }, rights: ["ACCESS_ADMIN_SETTINGS"] });
+    expect(await getIdentity(W)).toEqual({ userId: "moi", everyoneId: "plateforme", admin: true, groupIds: ["g1"] });
   });
   it("échoue si un identifiant est absent ou illisible", async () => {
     for (const payload of [null, {}, { user: {} }, { user: { id: "moi", branchID: "" } }, { user: { id: "moi", branchID: "a/b" } }, { user: { branchID: "p" } }]) {

@@ -132,7 +132,7 @@ export function ExplorerView({ tree, ...props }: ExplorerProps & { tree: Loaded<
   useEffect(() => {
     if (narrow && m.notice) statusRef.current?.scrollIntoView({ block: "nearest" });
   }, [m.notice]);
-  const drop = useDropZone(m, m.canManage && !needle && node && node.path.length > 0 ? node : null);
+  const drop = useDropZone(m, !needle && node && node.path.length > 0 && m.manages(node) ? node : null);
 
   const rootLabel = rootPath[rootPath.length - 1] ?? t.allFolders;
   const heading = resolveHeading(props.heading, rootLabel);
@@ -286,7 +286,7 @@ export function ExplorerView({ tree, ...props }: ExplorerProps & { tree: Loaded<
                 </nav>
               )}
               {/* Une barre par dossier : après un renommage ou une suppression, le bouton d'avant n'existe plus et le focus va au titre. */}
-              {m.canManage && <Toolbar key={joinPath(node.path)} m={m} node={node} isRoot={node.path.length === rootLength} />}
+              {m.manages(node) && <Toolbar key={joinPath(node.path)} m={m} node={node} isRoot={node.path.length === rootLength} />}
             </>
           )}
           {narrow && status}
@@ -339,7 +339,7 @@ export function ExplorerView({ tree, ...props }: ExplorerProps & { tree: Loaded<
                           file={file}
                           showDetails={showDetails}
                           lang={props.pageLanguage}
-                          actions={m.canManage && node.collection && !file.synthetic && <FileActions m={m} file={file} folder={node.collection} />}
+                          actions={m.manages(node) && node.collection && !file.synthetic && <FileActions m={m} file={file} folder={node.collection} />}
                         />
                       )),
                     ]}

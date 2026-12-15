@@ -2,7 +2,7 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { Explorer } from "./explorer";
-import { searchAccessors, type Accessor } from "../api/accessors";
+import { getIdentity, searchAccessors, type Accessor } from "../api/accessors";
 import { addEntries, canManageFiles, getCollectionFiles, listCollections, removeEntries, updateCollection, type CollectionFile } from "../api/collections";
 import { ApiError } from "../api/http";
 import { deleteMedium, getUsage, getVersions, replaceMedium } from "../api/media";
@@ -28,7 +28,8 @@ jest.mock("../operations/folders", () => ({
 
 const WEB_URL = "https://app.example.com";
 
-const collection = (id: string, name: string, mediumCount = 0): CollectionSummary => ({ id, name, accessorIds: [], adminIds: [], mediumCount });
+/** Dossier géré par la personne connectée, « moi ». */
+const collection = (id: string, name: string, mediumCount = 0): CollectionSummary => ({ id, name, accessorIds: [], adminIds: ["moi"], mediumCount });
 
 const file = (name: string): CollectionFile => ({
   id: name.replace(/\W/g, ""),
@@ -48,6 +49,7 @@ beforeEach(() => {
   jest.mocked(listCollections).mockResolvedValue(COLLECTIONS);
   jest.mocked(getCollectionFiles).mockImplementation(async (_url, id) => ({ files: id === "rh" ? [file("Note.pdf")] : [], unrecognized: 0, sampleKeys: [] }));
   jest.mocked(canManageFiles).mockResolvedValue(true);
+  jest.mocked(getIdentity).mockResolvedValue({ userId: "moi", everyoneId: "tous", admin: false, groupIds: [] });
   // Dossier présent : rendu tel quel ; manquant : recréé à son chemin.
   jest.mocked(ensureFolder).mockImplementation(async (_url, node) => ({ folder: node.collection ?? collection("neuf", joinPath(node.path)), restored: !node.collection }));
   // Écritures réussies par défaut, comme les vraies fonctions (promesses).
@@ -117,6 +119,75 @@ describe("Management from the explorer", () => {
     expect(screen.queryByRole("button", { name: /^Actions/ })).toBeNull();
     expect(screen.queryByRole("link", { name: "Gérer les droits dans Studio" })).toBeNull();
     expect(canManageFiles).not.toHaveBeenCalled();
+  });
+
+  describe("commands limited to those who manage the folder", () => {
+    const by = (c: CollectionSummary, ...adminIds: string[]): CollectionSummary => ({ ...c, adminIds });
+    const row = (name: string): HTMLElement => screen.getByRole("button", { name: new RegExp(`^Dossier ${name}`) });
+
+    it("offers only reading on a folder managed by others: no toolbar, no file menu, no drop, the browser's own menu", async () => {
+      jest.mocked(listCollections).mockResolvedValue([by(RH, "autre"), by(collection("contrats", "/RH/Contrats"), "autre"), collection("finance", "/Finance")]);
+      render(<Explorer webUrl={WEB_URL} />);
+      // Tout en haut, « Nouveau dossier » reste offert à qui a accès aux Fichiers.
+      await screen.findByRole("button", { name: "Nouveau dossier" });
+      fireEvent.click(row("RH"));
+      await screen.findByRole("link", { name: /^Note\.pdf/ });
+      expect(screen.queryByRole("button", { name: "Nouveau sous-dossier" })).toBeNull();
+      expect(screen.queryByLabelText("Déposer des fichiers")).toBeNull();
+      expect(screen.queryByRole("link", { name: "Gérer les droits dans Studio" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Actions sur Note.pdf" })).toBeNull();
+      expect(fireEvent.contextMenu(row("Contrats"))).toBe(true);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      fireEvent.drop(document.querySelector(".dex-main") as Element, { dataTransfer: { files: [new File(["a"], "a.pdf")], types: ["Files"] } });
+      await act(async () => {});
+      expect(uploadFiles).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { who: "one of their groups", adminIds: ["g1"], identity: { groupIds: ["g1"] } },
+      { who: "all users", adminIds: ["tous"], identity: {} },
+      { who: "the administration right", adminIds: ["autre"], identity: { admin: true } },
+    ])("counts as managing through $who, as Studio does", async ({ adminIds, identity }) => {
+      jest.mocked(getIdentity).mockResolvedValue({ userId: "moi", everyoneId: "tous", admin: false, groupIds: [], ...identity });
+      jest.mocked(listCollections).mockResolvedValue([by(RH, ...adminIds)]);
+      await openRh();
+      expect(screen.getByRole("button", { name: "Actions sur Note.pdf" })).toBeInTheDocument();
+    });
+
+    it("judges a missing folder by the closest folder above it", async () => {
+      jest.mocked(listCollections).mockResolvedValue([by(RH, "autre"), collection("c2026", "/RH/Contrats/2026"), collection("a2026", "/Achats/2026")]);
+      render(<Explorer webUrl={WEB_URL} />);
+      await screen.findByRole("button", { name: "Nouveau dossier" });
+      fireEvent.contextMenu(row("Achats"));
+      expect(screen.getByRole("dialog", { name: "Dossier « Achats » : actions" })).toBeInTheDocument();
+      fireEvent(screen.getByRole("dialog"), new Event("close"));
+      fireEvent.click(row("RH"));
+      await screen.findByRole("button", { name: /^Dossier Contrats/ });
+      expect(fireEvent.contextMenu(row("Contrats"))).toBe(true);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("only offers destinations the person manages", async () => {
+      jest.mocked(listCollections).mockResolvedValue([RH, by(collection("contrats", "/RH/Contrats"), "autre"), collection("finance", "/Finance")]);
+      await openRh();
+      choose("Note.pdf", "Déplacer");
+      expect(labels(screen.getByRole("dialog"))).toEqual(["/Finance", "Annuler"]);
+      fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+      fireEvent.click(within(treeitem("Finance")).getByText("Finance"));
+      await screen.findByRole("button", { name: "Dossier « Finance » : actions" });
+      chooseOnFolder("Finance", "Déplacer");
+      expect(labels(screen.getByRole("dialog"))).not.toContain("/RH/Contrats");
+      expect(labels(screen.getByRole("dialog"))).toContain("/RH");
+    });
+
+    it("offers nothing when the person cannot be identified", async () => {
+      jest.mocked(getIdentity).mockRejectedValue(new ApiError(500, "no"));
+      render(<Explorer webUrl={WEB_URL} />);
+      await screen.findByRole("button", { name: /^Dossier RH/ });
+      await waitFor(() => expect(getIdentity).toHaveBeenCalled());
+      await act(async () => {});
+      expect(screen.queryByRole("button", { name: "Nouveau dossier" })).toBeNull();
+    });
   });
 
   it("offers « Nouveau dossier » at the root without a collection, and every command but the deletion on a missing folder", async () => {
