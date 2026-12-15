@@ -65,12 +65,16 @@ Quand « Permettre la gestion » est actif, les personnes qui ont accès à Stud
 
 Toute action destructrice demande une confirmation. **Gérer un dossier**, comme dans Studio : avoir le droit d'administration (`ACCESS_ADMIN_SETTINGS`), ou figurer dans sa liste « Gérer », directement, par un de ses groupes ou par « Tous les utilisateurs ». Un dossier manquant se juge sur le plus proche dossier au-dessus de lui ; tout en haut, « Nouveau dossier » reste offert à qui a accès aux Fichiers. Sur un dossier qu'elle ne gère pas, la personne ne fait que consulter, et seuls les dossiers qu'elle gère lui sont proposés comme destination. La plateforme reste juge : en cas de refus, le message « Vous n'avez pas le droit de modifier ce dossier. » s'affiche.
 
-**Les droits ne sont pas hérités.** Chaque dossier a les siens, fixés à sa création :
+**Staffbase n'hérite pas les droits** : chaque collection a les siens. Le widget s'en approche de trois façons.
+
+À la création, un dossier reçoit des droits :
 
 - à la racine, un nouveau dossier est **lisible par tous les utilisateurs** de la plateforme et géré par son créateur ; pour des documents sensibles, restreindre sa lecture avec « Gérer les droits » avant d'y déposer des fichiers ;
 - dans un autre dossier, il copie les droits du plus proche dossier parent qui a une collection ; s'il n'y en a pas, seul son créateur y a accès.
 
-« Gérer les droits » les change ensuite, dossier par dossier, comme « Partager la collection » dans Studio : « Vue » et « Gérer » s'ouvrent à tous les utilisateurs, ou à des utilisateurs et groupes choisis. À la différence de Studio, qui masque la personne connectée et affiche « Aucun » quand elle est seule, la fenêtre montre à tous la même liste : la personne connectée y est marquée « (vous) », et ne peut pas s'en retirer. Enregistrer n'ajoute personne d'autre que les noms affichés ; la plateforme ajoute les gestionnaires aux lecteurs. Déplacer un dossier ne change pas ses droits.
+« Gérer les droits » les change ensuite, dossier par dossier, comme « Partager la collection » dans Studio : « Vue » et « Gérer » s'ouvrent à tous les utilisateurs, ou à des utilisateurs et groupes choisis. La case « Appliquer aussi à tous ses sous-dossiers », cochée par défaut, recopie « Vue » et « Gérer » sur chaque sous-dossier, en remplaçant leurs droits, y compris ceux que la personne ne voit pas si elle peut lister toutes les collections ; les sous-dossiers refusés sont nommés dans le message. À la différence de Studio, qui masque la personne connectée et affiche « Aucun » quand elle est seule, la fenêtre montre à tous la même liste : la personne connectée y est marquée « (vous) », et ne peut pas s'en retirer. Enregistrer n'ajoute personne d'autre que les noms affichés ; la plateforme ajoute les gestionnaires aux lecteurs. Déplacer un dossier ne change pas ses droits.
+
+Enfin, **un dossier n'apparaît qu'à ceux qui peuvent lire tous les dossiers au-dessus de lui**, même si ses propres droits sont plus larges (rouvert à part dans Studio, ou déplacé sous un dossier plus fermé). Ce n'est qu'un affichage : ses fichiers restent lisibles hors du widget (Studio, autres widgets, liens directs) ; seule la recopie des droits les protège. Pour ne pas cacher le sous-dossier d'un dossier supprimé dans Studio, que la section suivante recrée, le widget lit alors la liste de toutes les collections ; une personne qui ne peut pas la lire (un lecteur ordinaire, a priori) ne voit pas ce sous-dossier tant que son parent n'est pas recréé.
 
 **Un dossier supprimé ou renommé dans Studio est recréé.** Studio n'agit que sur une collection : les sous-dossiers restent à leur place, et leur dossier parent manque. Il reste affiché, et la première action d'un gestionnaire sur lui (dépôt, sous-dossier, droits, renommage, déplacement, fichier qui y est déplacé ou copié) le recrée, ce qu'un message annonce :
 
@@ -89,7 +93,7 @@ Le widget fait ces appels depuis la même origine que l'app, avec les cookies de
 | Besoin | Route | Constaté le 11/12/2026 |
 |---|---|---|
 | Collections visibles | `GET /api/medialibrary/collections?limit=500&sortBy=collectionNameAsc&cursor=…` | Une collection créée apparaît dans la liste de son créateur. |
-| Toutes les collections | `GET /api/medialibrary/collections/all` (mêmes paramètres) | « Toutes les collections » de Studio, lue avant de recréer un dossier. Testé avec un compte administrateur le 14/12/2026. |
+| Toutes les collections | `GET /api/medialibrary/collections/all` (mêmes paramètres) | « Toutes les collections » de Studio, lue avant de recréer un dossier, avant de recopier des droits sur les sous-dossiers, et quand un dossier visible a un dossier absent au-dessus de lui. Testé avec un compte administrateur le 14/12/2026. |
 | Fichiers d'une collection | `GET /api/medialibrary/collections/{id}/entries` | Utilisé aussi par widget-collection. |
 | Droit de gestion | `GET /api/medialibrary/discover` | `discoverRights` contient `ACCESS_FILE_MANAGER`. |
 | Jeton CSRF | `GET /auth/discover` | `csrfToken`. |
@@ -119,7 +123,8 @@ Limites connues
 - Renommer ou déplacer un dossier dont un sous-dossier est géré par d'autres s'arrête sur ce sous-dossier (refus de la plateforme) ; « Réessayer » n'y change rien.
 - Un dépôt dont le classement dans le dossier échoue laisse le fichier sur la plateforme, sans dossier ; le déposer à nouveau le crée en double.
 - Supprimer un fichier le retire de toutes les pages et collections.
-- Studio continue d'afficher les collections en liste plate.
+- Studio continue d'afficher les collections en liste plate, chacune avec ses propres droits.
+- Recopier les droits n'est pas une transaction : un refus sur un sous-dossier n'arrête pas les autres, et ce sous-dossier garde ses droits.
 - La recherche parcourt au plus 30 dossiers.
 
 **À vérifier avant la mise en production** :

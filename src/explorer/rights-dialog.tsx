@@ -14,7 +14,8 @@ export const RIGHTS_CSS = `
 .dex-access{min-width:0;margin:0 0 12px;padding:0;border:0}
 .dex-access legend{margin:0 0 4px;padding:0;font-weight:600}
 .dex-dialog .dex-access label{display:flex;align-items:center;gap:8px;margin:0;padding:4px 0;cursor:pointer}
-.dex-dialog .dex-access input[type=radio]{display:inline-block;width:auto;margin:0;accent-color:${THEME.link}}
+.dex-dialog .dex-check{display:flex;align-items:center;gap:8px;margin:0 0 12px;cursor:pointer}
+.dex-dialog .dex-access input[type=radio],.dex-dialog .dex-check input{display:inline-block;width:auto;margin:0;accent-color:${THEME.link}}
 .dex-dialog .dex-access input[type=search]{margin:4px 0}
 .dex-chips{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0;padding:0;list-style:none}
 .dex-chips li{display:inline-flex;align-items:center;padding-left:10px;border:1px solid ${THEME.divider};border-radius:6px}
@@ -141,6 +142,7 @@ function AccessField({
 export function RightsDialog({
   title,
   rights,
+  subfolders,
   lang,
   search,
   onSubmit,
@@ -148,25 +150,34 @@ export function RightsDialog({
 }: {
   title: string;
   rights: Rights & { userId: string };
+  /** Le dossier a des sous-dossiers : propose de leur recopier les droits. */
+  subfolders: boolean;
   lang?: string;
   search: Search;
-  onSubmit(rights: Rights): void;
+  onSubmit(rights: Rights, withSubfolders: boolean): void;
   onCancel(): void;
 }): ReactElement {
   const t = texts(lang);
   const [{ view, manage }, setRights] = useState<Rights>(rights);
   const [error, setError] = useState(false);
+  const [below, setBelow] = useState(true);
   const confirm = (): void => {
     if ([view, manage].some((a) => a.mode === "selected" && a.people.length === 0)) {
       setError(true);
     } else {
-      onSubmit({ view, manage });
+      onSubmit({ view, manage }, subfolders && below);
     }
   };
   return (
     <ConfirmDialog title={title} confirmLabel={t.save} lang={lang} onConfirm={confirm} onCancel={onCancel}>
       <AccessField label={t.view} value={view} userId={rights.userId} t={t} search={search} onChange={(v) => setRights({ view: v, manage })} />
       <AccessField label={t.manage} value={manage} userId={rights.userId} t={t} search={search} onChange={(v) => setRights({ view, manage: v })} />
+      {subfolders && (
+        <label className="dex-check">
+          <input type="checkbox" checked={below} onChange={(e) => setBelow(e.target.checked)} />
+          {t.applyBelow}
+        </label>
+      )}
       <p style={{ color: THEME.muted }}>{t.rightsNote}</p>
       {error && (
         <p role="alert" className="dex-error">

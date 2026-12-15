@@ -522,7 +522,19 @@ function folderCommands(m: Manager, node: FolderNode, isRoot: boolean): { create
             rights={rights}
             search={(query, signal) => searchAccessors(m.webUrl, query, signal)}
             onCancel={m.close}
-            onSubmit={(chosen) => m.run(() => saveRights(m.webUrl, id, chosen).then(() => t.rightsSaved))}
+            subfolders={node.children.length > 0}
+            onSubmit={(chosen, withSubfolders) =>
+              m.run(async () => {
+                const { updated, failed } = await saveRights(m.webUrl, id, chosen, withSubfolders);
+                return [
+                  t.rightsSaved(updated),
+                  failed.length > 0 && t.rightsFailed(failed.map((f) => joinPath(splitPath(f.name)))),
+                  failed.some((f) => isForbidden(f.error)) && t.forbidden,
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+              })
+            }
           />,
         ),
     );

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 
 import { Explorer } from "./explorer";
 import { getIdentity, searchAccessors, type Accessor } from "../api/accessors";
-import { addEntries, canManageFiles, getCollectionFiles, listCollections, removeEntries, updateCollection, type CollectionFile } from "../api/collections";
+import { addEntries, canManageFiles, getCollectionFiles, listAllCollections, listCollections, removeEntries, updateCollection, type CollectionFile } from "../api/collections";
 import { ApiError } from "../api/http";
 import { deleteMedium, getUsage, getVersions, replaceMedium } from "../api/media";
 import { moveFile, uploadFiles, type UploadReport } from "../operations/files";
@@ -50,6 +50,8 @@ beforeEach(() => {
   jest.mocked(getCollectionFiles).mockImplementation(async (_url, id) => ({ files: id === "rh" ? [file("Note.pdf")] : [], unrecognized: 0, sampleKeys: [] }));
   jest.mocked(canManageFiles).mockResolvedValue(true);
   jest.mocked(getIdentity).mockResolvedValue({ userId: "moi", everyoneId: "tous", admin: false, groupIds: [] });
+  // Parents absents : manquants, pas illisibles.
+  jest.mocked(listAllCollections).mockResolvedValue([]);
   // Dossier présent : rendu tel quel ; manquant : recréé à son chemin.
   jest.mocked(ensureFolder).mockImplementation(async (_url, node) => ({ folder: node.collection ?? collection("neuf", joinPath(node.path)), restored: !node.collection }));
   // Écritures réussies par défaut, comme les vraies fonctions (promesses).
@@ -666,7 +668,7 @@ describe("Management from the explorer", () => {
     }
 
     it("shows the rights read again on the platform, and saves the new ones", async () => {
-      jest.mocked(saveRights).mockResolvedValue();
+      jest.mocked(saveRights).mockResolvedValue({ updated: 1, failed: [] });
       await openRights();
       expect(readRights).toHaveBeenCalledWith(WEB_URL, "rh");
       expect(group("Vue").getByRole("radio", { name: "Utilisateurs ou groupes sélectionnés" })).toBeChecked();
@@ -679,7 +681,38 @@ describe("Management from the explorer", () => {
       expect(group("Vue").queryByRole("searchbox")).toBeNull();
       fireEvent.click(within(dialog()).getByRole("button", { name: "Enregistrer" }));
       await waitFor(() => expect(status()).toHaveTextContent("Droits enregistrés."));
-      expect(saveRights).toHaveBeenCalledWith(WEB_URL, "rh", { view: { mode: "all", people: [PY] }, manage: { mode: "selected", people: [ME] } });
+      expect(saveRights).toHaveBeenCalledWith(WEB_URL, "rh", { view: { mode: "all", people: [PY] }, manage: { mode: "selected", people: [ME] } }, true);
+    });
+
+    it("applies the rights to all the subfolders unless unchecked, and names the folders it could not change", async () => {
+      jest.mocked(saveRights).mockResolvedValue({ updated: 2, failed: [{ name: "/RH/Contrats/2026", error: new ApiError(403, "no") }] });
+      await openRights();
+      const below = within(dialog()).getByRole("checkbox", { name: "Appliquer aussi à tous ses sous-dossiers, en remplaçant leurs droits" });
+      expect(below).toBeChecked();
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Enregistrer" }));
+      await waitFor(() =>
+        expect(status()).toHaveTextContent("Droits enregistrés sur 2 dossiers. Droits non modifiés : /RH/Contrats/2026. Vous n'avez pas le droit de modifier ce dossier."),
+      );
+      expect(saveRights).toHaveBeenLastCalledWith(WEB_URL, "rh", expect.anything(), true);
+
+      chooseOnFolder("RH", "Gérer les droits");
+      fireEvent.click(await within(await screen.findByRole("dialog", { name: "Droits de « RH »" })).findByRole("checkbox"));
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Enregistrer" }));
+      await waitFor(() => expect(saveRights).toHaveBeenCalledTimes(2));
+      expect(saveRights).toHaveBeenLastCalledWith(WEB_URL, "rh", expect.anything(), false);
+    });
+
+    it("offers no such choice on a folder without subfolders", async () => {
+      jest.mocked(saveRights).mockResolvedValue({ updated: 1, failed: [] });
+      jest.mocked(readRights).mockResolvedValue({ userId: "moi", view: { mode: "all", people: [] }, manage: { mode: "selected", people: [ME] } });
+      await openRh();
+      fireEvent.click(within(treeitem("Finance")).getByText("Finance"));
+      await screen.findByRole("button", { name: "Dossier « Finance » : actions" });
+      chooseOnFolder("Finance", "Gérer les droits");
+      const finance = await screen.findByRole("dialog", { name: "Droits de « Finance »" });
+      expect(within(finance).queryByRole("checkbox")).toBeNull();
+      fireEvent.click(within(finance).getByRole("button", { name: "Enregistrer" }));
+      await waitFor(() => expect(saveRights).toHaveBeenCalledWith(WEB_URL, "finance", expect.anything(), false));
     });
 
     it("marks the connected person, who cannot drop their own rights by mistake", async () => {
@@ -702,7 +735,7 @@ describe("Management from the explorer", () => {
 
     it("finds people and groups by name, adds and removes them", async () => {
       jest.mocked(searchAccessors).mockResolvedValue([PY, MANAGERS]);
-      jest.mocked(saveRights).mockResolvedValue();
+      jest.mocked(saveRights).mockResolvedValue({ updated: 1, failed: [] });
       await openRights();
       const search = group("Vue").getByRole("searchbox", { name: "Ajouter un utilisateur ou un groupe" });
       fireEvent.change(search, { target: { value: " man " } });
@@ -717,7 +750,7 @@ describe("Management from the explorer", () => {
       expect(fireEvent.keyDown(search, { key: "Enter" })).toBe(false);
 
       fireEvent.click(within(dialog()).getByRole("button", { name: "Enregistrer" }));
-      await waitFor(() => expect(saveRights).toHaveBeenCalledWith(WEB_URL, "rh", expect.objectContaining({ view: { mode: "selected", people: [MANAGERS] } })));
+      await waitFor(() => expect(saveRights).toHaveBeenCalledWith(WEB_URL, "rh", expect.objectContaining({ view: { mode: "selected", people: [MANAGERS] } }), true));
     });
 
     it("says when nobody is found, when the search fails, and names an unknown reader", async () => {

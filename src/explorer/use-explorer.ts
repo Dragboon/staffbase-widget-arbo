@@ -1,9 +1,9 @@
 /** Chargements de l'explorateur : arbre des dossiers, fichiers du dossier courant, fichiers pour la recherche. */
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getCollectionFiles, listCollections, type CollectionFile } from "../api/collections";
+import { getCollectionFiles, listAllCollections, listCollections, type CollectionFile } from "../api/collections";
 import { ApiError } from "../api/http";
-import { buildTree, descendants, splitPath, type CollectionSummary, type FolderNode, type FolderTree } from "../tree";
+import { buildTree, descendants, inheritReading, splitPath, type CollectionSummary, type FolderNode, type FolderTree } from "../tree";
 
 export type LoadState<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; httpStatus: number | null };
 
@@ -59,13 +59,17 @@ function useLoad<T>(key: unknown, load: ((signal: AbortSignal) => Promise<T>) | 
   return { ...(loaded && loaded.key === key ? loaded.state : LOADING), reload };
 }
 
-/** Collections visibles, en arbre sous `rootPath`. */
+/** Collections visibles sous des dossiers tous lisibles, en arbre sous `rootPath`. */
 export const useTree = (webUrl?: string, rootPath?: string): Loaded<FolderTree> =>
   useLoad(`${webUrl}\n${rootPath}`, async (signal) => {
     if (!webUrl) {
       throw new Error("Adresse de la plateforme inconnue");
     }
-    return buildTree(await listCollections(webUrl, { signal }), splitPath(rootPath ?? ""));
+    const visible = await listCollections(webUrl, { signal });
+    // La liste complète, qui dit si un dossier absent est illisible ou manquant, n'est lue que si un dossier en a un au-dessus.
+    const orphans = inheritReading(visible, null).length < visible.length;
+    const all = orphans ? await listAllCollections(webUrl, { signal }).catch(() => null) : null;
+    return buildTree(orphans ? inheritReading(visible, all) : visible, splitPath(rootPath ?? ""));
   });
 
 const NO_FILES: CollectionFile[] = [];

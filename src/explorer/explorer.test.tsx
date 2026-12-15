@@ -2,7 +2,7 @@ import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { Explorer } from "./explorer";
-import { getCollectionFiles, listCollections, type CollectionFile } from "../api/collections";
+import { getCollectionFiles, listAllCollections, listCollections, type CollectionFile } from "../api/collections";
 import { ApiError } from "../api/http";
 import type { CollectionSummary } from "../tree";
 import { expectNeutralButtons } from "../../test/neutral-buttons";
@@ -31,8 +31,12 @@ const serveFiles = (byId: Record<string, string[]>): void => {
   filesMock.mockImplementation(async (_url, id) => ({ files: (byId[id] ?? []).map(file), unrecognized: 0, sampleKeys: [] }));
 };
 
+const allMock = jest.mocked(listAllCollections);
+
 beforeEach(() => {
   jest.resetAllMocks();
+  // Parents absents : manquants, pas illisibles.
+  allMock.mockResolvedValue([]);
 });
 
 const TREE = [collection("rh", "/RH", 1), collection("contrats", "/RH/Contrats"), collection("c2026", "/RH/Contrats/2026"), collection("finance", "/Finance")];
@@ -88,7 +92,34 @@ describe("Explorer", () => {
     expect(screen.queryByRole("link", { name: /^Note-RH\.pdf/ })).toBeNull();
   });
 
-  it("opens a parent the reader cannot see without asking for its files", async () => {
+  it("hides a folder whose parent exists but cannot be read, as if reading were inherited; keeps one whose parent is missing", async () => {
+    const shown = [collection("a2026", "/Achats/2026"), collection("finance", "/Finance")];
+    listMock.mockResolvedValue([collection("visible", "/Secret/Visible"), ...shown]);
+    allMock.mockResolvedValue([collection("secret", "/Secret"), collection("visible", "/Secret/Visible"), ...shown]);
+    serveFiles({});
+    render(<Explorer webUrl={WEB_URL} />);
+    await screen.findByRole("button", { name: /^Dossier Achats/ });
+    expect(screen.queryByText("Secret")).toBeNull();
+    expect(screen.queryByText("Visible")).toBeNull();
+  });
+
+  it("hides every folder under an absent parent when the full list cannot be read, and reads it only when needed", async () => {
+    listMock.mockResolvedValue([collection("a2026", "/Achats/2026"), collection("finance", "/Finance")]);
+    allMock.mockRejectedValue(new ApiError(403, "no"));
+    serveFiles({});
+    const { unmount } = render(<Explorer webUrl={WEB_URL} />);
+    await screen.findByRole("button", { name: /^Dossier Finance/ });
+    expect(screen.queryByText("Achats")).toBeNull();
+    unmount();
+
+    allMock.mockClear();
+    listMock.mockResolvedValue([collection("finance", "/Finance"), collection("rh", "/RH"), collection("contrats", "/RH/Contrats")]);
+    render(<Explorer webUrl={WEB_URL} />);
+    await screen.findByRole("button", { name: /^Dossier Finance/ });
+    expect(allMock).not.toHaveBeenCalled();
+  });
+
+  it("opens a parent missing on the platform without asking for its files", async () => {
     listMock.mockResolvedValue([collection("contrats", "/RH/Contrats")]);
     serveFiles({});
     render(<Explorer webUrl={WEB_URL} />);

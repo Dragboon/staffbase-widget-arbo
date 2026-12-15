@@ -3,6 +3,7 @@ import {
   CollectionSummary,
   descendants,
   findNode,
+  inheritReading,
   isFolderName,
   joinPath,
   planRename,
@@ -78,6 +79,21 @@ describe("buildTree", () => {
     const tree = buildTree(cols("/A/B", "/A/C"), []);
     const a = findNode(tree, ["A"]);
     expect(descendants(a!).map((n) => n.name)).toEqual(["A", "B", "C"]);
+  });
+});
+
+describe("inheritReading", () => {
+  const names = (list: CollectionSummary[]) => list.map((c) => c.name);
+  const visible = cols("/RH", "/RH/Contrats", "/Secret/Visible", "/Secret/Visible/Plus", "/Achats/2026", "Logos");
+
+  it("garde une collection dont tous les dossiers au-dessus sont lisibles, et les collections hors dossiers", () => {
+    expect(names(inheritReading(cols("/RH", "/RH/Contrats", "Logos"), null))).toEqual(["/RH", "/RH/Contrats", "Logos"]);
+  });
+  it("cache tout ce qui est sous un dossier illisible, garde ce qui est sous un dossier manquant, pour le recréer", () => {
+    expect(names(inheritReading(visible, [...visible, col("/Secret")]))).toEqual(["/RH", "/RH/Contrats", "/Achats/2026", "Logos"]);
+  });
+  it("sans la liste complète, cache aussi ce qui est sous un dossier absent", () => {
+    expect(names(inheritReading(visible, null))).toEqual(["/RH", "/RH/Contrats", "Logos"]);
   });
 });
 

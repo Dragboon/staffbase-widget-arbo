@@ -270,7 +270,7 @@ async function readCollections(url: string, options: FetchOptions): Promise<Coll
 export const listCollections = (webUrl: string, options: FetchOptions = {}): Promise<CollectionSummary[]> => readCollections(apiRoot(webUrl), options);
 
 /** Toutes les collections, comme « Toutes les collections » dans Studio : même celles que la personne ne peut pas voir. */
-export const listAllCollections = (webUrl: string): Promise<CollectionSummary[]> => readCollections(`${apiRoot(webUrl)}/all`, {});
+export const listAllCollections = (webUrl: string, options: FetchOptions = {}): Promise<CollectionSummary[]> => readCollections(`${apiRoot(webUrl)}/all`, options);
 
 export async function canManageFiles(webUrl: string): Promise<boolean> {
   try {

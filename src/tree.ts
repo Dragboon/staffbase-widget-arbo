@@ -35,8 +35,27 @@ export const isFolderName = (name: string): boolean =>
 export const samePath = (a: string[], b: string[]): boolean =>
   a.length === b.length && a.every((s, i) => s === b[i]);
 
-const startsWith = (path: string[], prefix: string[]): boolean =>
+export const startsWith = (path: string[], prefix: string[]): boolean =>
   path.length >= prefix.length && samePath(path.slice(0, prefix.length), prefix);
+
+/**
+ * Lecture héritée, que Staffbase n'a pas : une collection n'est gardée que si chaque dossier au-dessus d'elle est lisible.
+ * `all` (toutes les collections, `null` si inconnues) distingue un dossier illisible, qui la cache, d'un dossier manquant
+ * (supprimé ou renommé dans Studio), qui la laisse pour être recréé. Sans `all`, tout dossier absent la cache.
+ */
+export function inheritReading(visible: CollectionSummary[], all: CollectionSummary[] | null): CollectionSummary[] {
+  const paths = (list: CollectionSummary[]): Set<string> => new Set(list.filter((c) => isFolderName(c.name)).map((c) => joinPath(splitPath(c.name))));
+  const readable = paths(visible);
+  const existing = all && paths(all);
+  return visible.filter((c) => {
+    if (!isFolderName(c.name)) return true;
+    const path = splitPath(c.name);
+    return path.slice(0, -1).every((_, i) => {
+      const above = joinPath(path.slice(0, i + 1));
+      return readable.has(above) || (existing !== null && !existing.has(above));
+    });
+  });
+}
 
 const compareNames = (a: FolderNode, b: FolderNode): number =>
   a.name.localeCompare(b.name, "fr", { numeric: true, sensitivity: "base" });
