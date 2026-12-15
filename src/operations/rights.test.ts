@@ -17,12 +17,22 @@ beforeEach(() => {
 });
 
 describe("readRights", () => {
-  it("lit les droits comme Studio : aucun si la personne est seule, tous si la plateforme y est, sinon la sélection", async () => {
-    jest.mocked(listCollections).mockResolvedValueOnce([folder(["moi", "tous", "ana"], ["moi"])]);
-    expect(await readRights(W, "rh")).toEqual({ view: { mode: "all", people: [person("ana")] }, manage: { mode: "none", people: [] } });
-    jest.mocked(listCollections).mockResolvedValueOnce([folder(["ana", "py"], ["moi", "py"])]);
-    expect(await readRights(W, "rh")).toEqual({ view: { mode: "selected", people: [person("ana"), person("py")] }, manage: { mode: "selected", people: [person("py")] } });
-    expect(getAccessors).toHaveBeenLastCalledWith(W, ["ana", "py"]);
+  it("lit la liste enregistrée, tous les utilisateurs si la plateforme y est", async () => {
+    jest.mocked(listCollections).mockResolvedValue([folder(["moi", "tous", "ana"], ["moi"])]);
+    expect(await readRights(W, "rh")).toEqual({
+      userId: "moi",
+      view: { mode: "all", people: [person("moi"), person("ana")] },
+      manage: { mode: "selected", people: [person("moi")] },
+    });
+    expect(getAccessors).toHaveBeenCalledWith(W, ["moi", "ana"]);
+  });
+  it("rend la même liste à un autre utilisateur", async () => {
+    jest.mocked(listCollections).mockResolvedValue([folder(["moi", "tous"], ["moi"])]);
+    const { userId: first, ...mine } = await readRights(W, "rh");
+    jest.mocked(getIdentity).mockResolvedValue({ userId: "collègue", everyoneId: "tous" });
+    const { userId: second, ...theirs } = await readRights(W, "rh");
+    expect([first, second]).toEqual(["moi", "collègue"]);
+    expect(theirs).toEqual(mine);
   });
   it("échoue si le dossier n'existe plus", async () => {
     jest.mocked(listCollections).mockResolvedValue([]);
@@ -31,16 +41,20 @@ describe("readRights", () => {
 });
 
 describe("saveRights", () => {
-  it("écrit les droits comme Studio, la personne garde toujours les siens, avec le nom actuel du dossier", async () => {
-    jest.mocked(listCollections).mockResolvedValue([{ ...folder(["moi"], ["moi"]), name: "/Ressources" }]);
-    await saveRights(W, "rh", { view: { mode: "all", people: [person("ana")] }, manage: { mode: "selected", people: [person("py"), person("moi")] } });
-    expect(updateCollection).toHaveBeenCalledWith(W, "rh", { name: "/Ressources", accessorIds: ["moi", "tous"], adminIds: ["moi", "py"] });
-    await saveRights(W, "rh", { view: { mode: "none", people: [person("ana")] }, manage: { mode: "none", people: [] } });
-    expect(updateCollection).toHaveBeenLastCalledWith(W, "rh", { name: "/Ressources", accessorIds: ["moi"], adminIds: ["moi"] });
+  it("écrit la liste telle quelle, sans y ajouter la personne qui enregistre, avec le nom actuel du dossier", async () => {
+    jest.mocked(listCollections).mockResolvedValue([{ ...folder(["py"], ["py"]), name: "/Ressources" }]);
+    await saveRights(W, "rh", { view: { mode: "all", people: [person("ana")] }, manage: { mode: "selected", people: [person("py")] } });
+    expect(updateCollection).toHaveBeenCalledWith(W, "rh", { name: "/Ressources", accessorIds: ["ana", "tous"], adminIds: ["py"] });
+  });
+  it("enregistrer sans rien changer ne change rien", async () => {
+    const before = folder(["moi", "ana", "tous"], ["moi", "ana"]);
+    jest.mocked(listCollections).mockResolvedValue([before]);
+    await saveRights(W, "rh", await readRights(W, "rh"));
+    expect(updateCollection).toHaveBeenCalledWith(W, "rh", { name: "/RH", accessorIds: before.accessorIds, adminIds: before.adminIds });
   });
   it("n'écrit rien si le dossier n'existe plus", async () => {
     jest.mocked(listCollections).mockResolvedValue([]);
-    await expect(saveRights(W, "rh", { view: { mode: "all", people: [] }, manage: { mode: "none", people: [] } })).rejects.toBeInstanceOf(OperationError);
+    await expect(saveRights(W, "rh", { view: { mode: "all", people: [] }, manage: { mode: "selected", people: [person("moi")] } })).rejects.toBeInstanceOf(OperationError);
     expect(updateCollection).not.toHaveBeenCalled();
   });
 });

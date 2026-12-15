@@ -70,7 +70,7 @@ Toute action destructrice demande une confirmation. Le widget ne connaît pas le
 - à la racine, un nouveau dossier est **lisible par tous les utilisateurs** de la plateforme et géré par son créateur ; pour des documents sensibles, restreindre sa lecture avec « Gérer les droits » avant d'y déposer des fichiers ;
 - dans un autre dossier, il copie les droits du plus proche dossier parent qui a une collection ; s'il n'y en a pas, seul son créateur y a accès.
 
-« Gérer les droits » les change ensuite, dossier par dossier, comme « Partager la collection » dans Studio : « Vue » et « Gérer » s'ouvrent à tous les utilisateurs, à des utilisateurs et groupes choisis, ou à personne d'autre. La personne qui enregistre garde toujours ses accès, et la plateforme ajoute les gestionnaires aux lecteurs. Déplacer un dossier ne change pas ses droits.
+« Gérer les droits » les change ensuite, dossier par dossier, comme « Partager la collection » dans Studio : « Vue » et « Gérer » s'ouvrent à tous les utilisateurs, ou à des utilisateurs et groupes choisis. À la différence de Studio, qui masque la personne connectée et affiche « Aucun » quand elle est seule, la fenêtre montre à tous la même liste : la personne connectée y est marquée « (vous) », et ne peut pas s'en retirer. Enregistrer n'ajoute personne d'autre que les noms affichés ; la plateforme ajoute les gestionnaires aux lecteurs. Déplacer un dossier ne change pas ses droits.
 
 **Un dossier supprimé ou renommé dans Studio est recréé.** Studio n'agit que sur une collection : les sous-dossiers restent à leur place, et leur dossier parent manque. Il reste affiché, et la première action d'un gestionnaire sur lui (dépôt, sous-dossier, droits, renommage, déplacement, fichier qui y est déplacé ou copié) le recrée, ce qu'un message annonce :
 
@@ -124,6 +124,7 @@ Limites connues
 
 - Ce que voit un compte lecteur ordinaire : collections ouvertes à son groupe, pas de droit `ACCESS_FILE_MANAGER`, création d'une collection refusée (403).
 - Ce que voit un gestionnaire qui n'est pas administrateur : recherche d'utilisateurs et de groupes dans « Gérer les droits », et lecture de toutes les collections. Si cette lecture lui est refusée, rien n'est recréé ; si elle ne lui rend que les collections qu'il voit, il peut recréer en double un dossier qu'il ne voit pas.
+- L'enregistrement des droits par un administrateur absent de la liste des gestionnaires : le widget ne l'y ajoute pas, et l'accord de la plateforme n'est pas vérifié.
 - L'application mobile : non vérifié.
 
 Développement

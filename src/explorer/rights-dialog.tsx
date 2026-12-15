@@ -1,4 +1,7 @@
-/** Fenêtre des droits d'un dossier, sur le modèle de « Partager la collection » dans Studio. */
+/**
+ * Fenêtre des droits d'un dossier, sur le modèle de « Partager la collection » dans Studio. Studio y masque la personne
+ * connectée ; ici elle figure dans la liste, qui est donc la même pour tous.
+ */
 import React, { ReactElement, useEffect, useId, useRef, useState } from "react";
 
 import type { Accessor } from "../api/accessors";
@@ -15,17 +18,33 @@ export const RIGHTS_CSS = `
 .dex-dialog .dex-access input[type=search]{margin:4px 0}
 .dex-chips{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0;padding:0;list-style:none}
 .dex-chips li{display:inline-flex;align-items:center;padding-left:10px;border:1px solid ${THEME.divider};border-radius:6px}
+.dex-chips li:not(:has(button)){min-height:32px;padding-right:10px}
 .dex-chips .dex-btn{border:0!important;padding:0!important}
 .dex-access .dex-list{max-height:10rem}
 `;
 
 type Search = (query: string, signal: AbortSignal) => Promise<Accessor[]>;
 
-const nameOf = (accessor: Accessor, t: Texts): string => accessor.title || t.unknownAccessor;
-
 /** Choix de ceux qui voient, ou gèrent, le dossier. */
-function AccessField({ label, value, t, search, onChange }: { label: string; value: Access; t: Texts; search: Search; onChange(value: Access): void }): ReactElement {
+function AccessField({
+  label,
+  value,
+  userId,
+  t,
+  search,
+  onChange,
+}: {
+  label: string;
+  value: Access;
+  userId: string;
+  t: Texts;
+  search: Search;
+  onChange(value: Access): void;
+}): ReactElement {
   const group = useId();
+  // Déjà dans la liste à l'ouverture, la personne connectée ne peut pas s'en retirer : elle perdrait la main sur le dossier.
+  const [keepsSelf] = useState(() => value.people.some((p) => p.id === userId));
+  const nameOf = ({ id, title }: Accessor): string => (id === userId ? t.you(title) : title || t.unknownAccessor);
   const [query, setQuery] = useState("");
   // `null` : rien de cherché ; sinon résultats, ou message.
   const [found, setFound] = useState<Accessor[] | string | null>(null);
@@ -58,7 +77,7 @@ function AccessField({ label, value, t, search, onChange }: { label: string; val
   return (
     <fieldset className="dex-access">
       <legend>{label}</legend>
-      {(["none", "all", "selected"] as const).map((mode) => (
+      {(["all", "selected"] as const).map((mode) => (
         <label key={mode}>
           <input type="radio" name={group} checked={value.mode === mode} onChange={() => onChange({ ...value, mode })} />
           {t.access[mode]}
@@ -69,15 +88,17 @@ function AccessField({ label, value, t, search, onChange }: { label: string; val
           <ul className="dex-chips">
             {value.people.map((person) => (
               <li key={person.id}>
-                {nameOf(person, t)}
-                <button
-                  type="button"
-                  className="dex-btn"
-                  aria-label={t.removeAccessor(nameOf(person, t))}
-                  onClick={() => setPeople(value.people.filter((p) => p !== person))}
-                >
-                  <span aria-hidden="true">×</span>
-                </button>
+                {nameOf(person)}
+                {!(keepsSelf && person.id === userId) && (
+                  <button
+                    type="button"
+                    className="dex-btn"
+                    aria-label={t.removeAccessor(nameOf(person))}
+                    onClick={() => setPeople(value.people.filter((p) => p !== person))}
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -102,7 +123,7 @@ function AccessField({ label, value, t, search, onChange }: { label: string; val
                     setPeople([...value.people, person]);
                   }}
                 >
-                  {person.title}
+                  {nameOf(person)}
                   {person.group && <span style={{ marginLeft: 8, color: THEME.muted }}>{t.group}</span>}
                 </button>
               </li>
@@ -126,14 +147,14 @@ export function RightsDialog({
   onCancel,
 }: {
   title: string;
-  rights: Rights;
+  rights: Rights & { userId: string };
   lang?: string;
   search: Search;
   onSubmit(rights: Rights): void;
   onCancel(): void;
 }): ReactElement {
   const t = texts(lang);
-  const [{ view, manage }, setRights] = useState(rights);
+  const [{ view, manage }, setRights] = useState<Rights>(rights);
   const [error, setError] = useState(false);
   const confirm = (): void => {
     if ([view, manage].some((a) => a.mode === "selected" && a.people.length === 0)) {
@@ -144,8 +165,8 @@ export function RightsDialog({
   };
   return (
     <ConfirmDialog title={title} confirmLabel={t.save} lang={lang} onConfirm={confirm} onCancel={onCancel}>
-      <AccessField label={t.view} value={view} t={t} search={search} onChange={(v) => setRights({ view: v, manage })} />
-      <AccessField label={t.manage} value={manage} t={t} search={search} onChange={(v) => setRights({ view, manage: v })} />
+      <AccessField label={t.view} value={view} userId={rights.userId} t={t} search={search} onChange={(v) => setRights({ view: v, manage })} />
+      <AccessField label={t.manage} value={manage} userId={rights.userId} t={t} search={search} onChange={(v) => setRights({ view, manage: v })} />
       <p style={{ color: THEME.muted }}>{t.rightsNote}</p>
       {error && (
         <p role="alert" className="dex-error">

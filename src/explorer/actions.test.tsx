@@ -171,7 +171,7 @@ describe("Management from the explorer", () => {
     it("is created again before a subfolder, a rename or a change of rights", async () => {
       jest.mocked(createFolder).mockResolvedValue(collection("paie", "/RH/Paie"));
       jest.mocked(renameFolder).mockResolvedValue({ done: 2, failed: null, skipped: 0 });
-      jest.mocked(readRights).mockResolvedValue({ view: { mode: "all", people: [] }, manage: { mode: "none", people: [] } });
+      jest.mocked(readRights).mockResolvedValue({ userId: "moi", view: { mode: "all", people: [] }, manage: { mode: "all", people: [] } });
       await openMissing();
 
       fireEvent.click(screen.getByRole("button", { name: "Nouveau sous-dossier" }));
@@ -581,32 +581,52 @@ describe("Management from the explorer", () => {
 
   describe("folder rights", () => {
     const person = (id: string, title: string, group = false): Accessor => ({ id, title, group });
+    const ME = person("moi", "Ana");
     const PY = person("py", "Pierre-Yves");
     const MANAGERS = person("g1", "Managers", true);
     const dialog = (): HTMLElement => screen.getByRole("dialog", { name: "Droits de « RH »" });
     const group = (name: string) => within(within(dialog()).getByRole("group", { name }));
 
-    async function openRights(view = [PY]): Promise<void> {
-      jest.mocked(readRights).mockResolvedValue({ view: { mode: "selected", people: view }, manage: { mode: "none", people: [] } });
+    async function openRights(view = [PY], manage = [ME]): Promise<void> {
+      jest.mocked(readRights).mockResolvedValue({ userId: "moi", view: { mode: "selected", people: view }, manage: { mode: "selected", people: manage } });
       await openRh();
       chooseOnFolder("RH", "Gérer les droits");
       await screen.findByRole("dialog", { name: "Droits de « RH »" });
     }
 
-    it("shows the rights read again on the platform, like Studio, and saves the new ones", async () => {
+    it("shows the rights read again on the platform, and saves the new ones", async () => {
       jest.mocked(saveRights).mockResolvedValue();
       await openRights();
       expect(readRights).toHaveBeenCalledWith(WEB_URL, "rh");
       expect(group("Vue").getByRole("radio", { name: "Utilisateurs ou groupes sélectionnés" })).toBeChecked();
-      expect(group("Gérer").getByRole("radio", { name: "Aucun" })).toBeChecked();
-      expect(group("Gérer").queryByRole("searchbox")).toBeNull();
+      expect(group("Gérer").getAllByRole("radio")).toHaveLength(2);
+      expect(group("Gérer").getByRole("radio", { name: "Utilisateurs ou groupes sélectionnés" })).toBeChecked();
       expectNeutralButtons(dialog());
 
       fireEvent.click(group("Vue").getByRole("radio", { name: "Tous les utilisateurs" }));
       expect(group("Vue").queryByText("Pierre-Yves")).toBeNull();
+      expect(group("Vue").queryByRole("searchbox")).toBeNull();
       fireEvent.click(within(dialog()).getByRole("button", { name: "Enregistrer" }));
       await waitFor(() => expect(status()).toHaveTextContent("Droits enregistrés."));
-      expect(saveRights).toHaveBeenCalledWith(WEB_URL, "rh", { view: { mode: "all", people: [PY] }, manage: { mode: "none", people: [] } });
+      expect(saveRights).toHaveBeenCalledWith(WEB_URL, "rh", { view: { mode: "all", people: [PY] }, manage: { mode: "selected", people: [ME] } });
+    });
+
+    it("marks the connected person, who cannot drop their own rights by mistake", async () => {
+      await openRights([ME, PY]);
+      expect(group("Vue").getByText("Ana (vous)")).toBeInTheDocument();
+      expect(group("Gérer").getByText("Ana (vous)")).toBeInTheDocument();
+      expect(within(dialog()).queryByRole("button", { name: /^Retirer Ana/ })).toBeNull();
+      expect(group("Vue").getByRole("button", { name: "Retirer Pierre-Yves" })).toBeInTheDocument();
+    });
+
+    it("lets a person who was not in the list add themselves, then change their mind", async () => {
+      jest.mocked(searchAccessors).mockResolvedValue([ME]);
+      await openRights([PY], [PY]);
+      expect(within(dialog()).queryByText("Ana (vous)")).toBeNull();
+      fireEvent.change(group("Gérer").getByRole("searchbox"), { target: { value: "ana" } });
+      fireEvent.click(await group("Gérer").findByRole("button", { name: "Ana (vous)" }));
+      fireEvent.click(group("Gérer").getByRole("button", { name: "Retirer Ana (vous)" }));
+      expect(group("Gérer").queryByText("Ana (vous)")).toBeNull();
     });
 
     it("finds people and groups by name, adds and removes them", async () => {
